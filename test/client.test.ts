@@ -574,3 +574,42 @@ test('scrape validates hex synchronously before queueing', async (t) => {
   assert.throws(() => client.scrape({ infoHash: ['not-hex'] }), TypeError)
   assert.throws(() => client.scrape({ infoHash: 'zz' }), TypeError)
 })
+
+test('destroy waits out the grace period when no response arrived', async (t) => {
+  const { tracker, client } = await setup(t) // destroyGraceMs: 20
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  const startedAt = Date.now()
+  await client.destroy()
+  assert.ok(
+    Date.now() - startedAt >= 15,
+    'the socket must be held for the grace period when a response is owed',
+  )
+  await delay(30)
+  assert.equal(conn.closed, true)
+})
+
+test('destroy grace ends early when the tracker answers', async (t) => {
+  const { tracker, client } = await setup(t, {
+    timings: { ...FAST_TIMINGS, destroyGraceMs: 5000 },
+  })
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  const startedAt = Date.now()
+  const destroyed = client.destroy()
+  await delay(20)
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      complete: 1,
+    }),
+  )
+  await destroyed
+  assert.ok(
+    Date.now() - startedAt < 4000,
+    'a response during the grace period must release the socket at once',
+  )
+})

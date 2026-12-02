@@ -38,7 +38,9 @@ export interface ClientOptions {
    * is unavailable; without it, construction fails instead of silently
    * joining a swarm it can never connect into. */
   webrtc?: false | undefined
-  /** Reconnect/grace timings; the defaults suit production. */
+  /** Reconnect/grace timings; the defaults suit production. When several
+   * clients share one pooled socket, the first client to acquire the URL
+   * sets the timings for every consumer that joins it afterwards. */
   timings?: TransportTimings | undefined
 }
 
