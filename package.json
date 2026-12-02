@@ -5,6 +5,25 @@
   "private": true,
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/felladrin/bittorrent-tracker-ws-client.git"
+  },
+  "author": "Victor Nogueira",
+  "keywords": [
+    "bittorrent",
+    "webtorrent",
+    "tracker",
+    "websocket",
+    "webrtc",
+    "torrent",
+    "p2p",
+    "typescript"
+  ],
+  "bugs": {
+    "url": "https://github.com/felladrin/bittorrent-tracker-ws-client/issues"
+  },
+  "homepage": "https://github.com/felladrin/bittorrent-tracker-ws-client#readme",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
