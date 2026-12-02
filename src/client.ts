@@ -85,7 +85,6 @@ function resolveRtc(opts: ClientOptions): RtcApi | undefined {
   const globalRtc = (globalThis as { RTCPeerConnection?: RtcApi })
     .RTCPeerConnection
   if (globalRtc !== undefined) return globalRtc
-  if (opts.webrtc === false) return undefined
   throw new Error(
     'RTCPeerConnection is not available; pass `wrtc` or set `webrtc: false` ' +
       'to announce without offers',

@@ -845,6 +845,39 @@ test('webrtc: false suppresses offers even with a global RTCPeerConnection', asy
   assert.equal('offers' in message, false)
 })
 
+test('announce goes out with the offers that signaled when some offer peers fail', async (t) => {
+  const tracker = await startFakeTracker()
+  const before = FakeRtc.instances.length
+  FakeRtc.autoIceComplete = false
+  const client = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    wrtc: { RTCPeerConnection: FakeRtc },
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    FakeRtc.autoIceComplete = true
+    await client.destroy()
+    await tracker.close()
+  })
+  client.start()
+  for (let i = 0; FakeRtc.instances.length < before + 5 && i < 300; i++) {
+    await delay(10)
+  }
+  const offerRtc = FakeRtc.instances.slice(before, before + 5)
+  assert.equal(offerRtc.length, 5, 'start() creates one offer peer per numwant')
+  offerRtc.slice(0, 2).forEach((rtc) => rtc.fail())
+  offerRtc.slice(2).forEach((rtc) => rtc.completeIce())
+  const conn = await firstConnection(tracker)
+  const message = await conn.nextMessage((m) => m.offers !== undefined)
+  assert.equal(
+    (message.offers as unknown[]).length,
+    3,
+    'the announce carries only the offers that signaled',
+  )
+})
+
 test('destroy waits out the grace period when no response arrived', async (t) => {
   const { tracker, client } = await setup(t) // destroyGraceMs: 20
   client.start()

@@ -318,8 +318,9 @@ Matches what simple-peer 9.11.1 does with `trickle: false` and no
   reconnect, pooling refcount (destroy one of many; join during backoff),
   destroy grace, unknown-action warning, self/non-matching filtering.
 - WebRTC paths tested with a scripted fake `wrtc` (offer/answer exchange,
-  ICE-complete cap, channel config defaults, failure -> warning) and with a
-  fake global `RTCPeerConnection` (browser path, `webrtc: false` override).
+  ICE-complete cap, channel config defaults, failure -> warning, partial
+  offer failure -> announce with the offers that signaled) and with a fake
+  global `RTCPeerConnection` (browser path, `webrtc: false` override).
 - One live smoke test against `wss://tracker.webtorrent.dev` (skipped when
   the network is down or the tracker stays silent for 20 s).
 - `examples/browser.html`: manual two-tab interop check against real
