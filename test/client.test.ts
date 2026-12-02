@@ -815,6 +815,18 @@ test('numwant NaN falls back to the default instead of stalling', async (t) => {
   assert.equal(message.numwant, 5)
 })
 
+test('the caller announce options object is never mutated', async (t) => {
+  const { tracker, client } = await setup(t)
+  const opts = { uploaded: 7, downloaded: 3, numwant: 1 }
+  client.start(opts)
+  const conn = await firstConnection(tracker)
+  const message = await conn.nextMessage((m) => m.action === 'announce')
+  assert.equal(message.uploaded, 7)
+  assert.equal(message.event, 'started')
+  client.update(opts)
+  assert.deepEqual(opts, { uploaded: 7, downloaded: 3, numwant: 1 })
+})
+
 test('a consumer releasing inside its own onLost leaves no zombie reconnect', async (t) => {
   // The transport must not arm a reconnect when the lost notify itself
   // released the last consumer: that socket would live outside the pool

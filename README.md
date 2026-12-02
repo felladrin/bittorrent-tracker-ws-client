@@ -56,7 +56,7 @@ client.on('scrape', (data) => console.log(data.infoHash, data.complete))
 - `new Client(opts)`: `infoHash`, `peerId`, `announce` (string or array), optional `getAnnounceOpts`, `rtcConfig`, `wrtc`, `webrtc: false`, `timings`
 - `client.start(opts?)`, `stop(opts?)`, `complete(opts?)`, `update(opts?)`: announce with the matching event (`update` sends none)
 - `scrape(opts?)`: ask for swarm stats, results arrive as `scrape` events
-- `setInterval(ms?)`: replace the periodic announce interval, `0` disables it
+- `setInterval(ms?)`: replace the periodic announce interval, `0` disables it, `null`/omitted restores the 30 s default
 - `destroy()`: releases every tracker and pooled socket, returns a promise
 - Events: `peer`, `update`, `scrape`, `warning` (the client never emits `error`)
 

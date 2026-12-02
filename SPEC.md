@@ -65,8 +65,8 @@ export interface ClientOptions {
 // The original never emitted 'error' on Client; neither do we.
 
 export interface Peer {
-  readonly id: string | undefined       // remote peer id, hex, once known
-  readonly connected: boolean
+  id: string | undefined                // remote peer id, hex; set by the tracker
+  connected: boolean                    // reset by destroy()
   readonly destroyed: boolean
   signal(data: { type: RTCSdpType; sdp: string } | string): void
   send(data: string | Uint8Array): void
@@ -260,9 +260,11 @@ States: `connecting` -> `open` -> (`lost` -> `backoff` -> attempt) -> `closed`.
 - On transport lost: clear the periodic timer and destroy pending offer peers
   (original `destroy()` side effects on socket loss); `trackerid` survives.
 - Periodic announce timer: default 30 s armed by `start()`; replaced by
-  tracker-provided `interval`; `setInterval(0)` disables it.
-- URL normalization at Client level: strip one trailing `/`, dedupe
-  (`index.js:383-390`).
+  tracker-provided `interval`; `setInterval(0)` disables it; `null` or
+  omitted restores the 30 s default (original `== null` behavior).
+- URL normalization at Client level: parse with `URL`, require the `ws`/`wss`
+  scheme, normalize the href, strip a trailing `/`, dedupe (original
+  `index.js:383-390` did trailing-slash stripping and dedupe only).
 
 ### WebRTC peer
 

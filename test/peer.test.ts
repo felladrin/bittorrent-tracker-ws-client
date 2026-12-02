@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { Peer, defaultRtcConfig } from '../src/peer.ts'
+import { Peer } from '../src/peer.ts'
 import { bytesToText } from '../src/binary.ts'
 import { FakeRtc, tick } from './support/fake-wrtc.ts'
 
@@ -43,8 +43,13 @@ test('default config carries the simple-peer STUN servers', async () => {
   await tick(5)
   const pc = FakeRtc.instances.at(-1)
   assert.ok(pc)
-  const servers = pc.config?.iceServers
-  assert.deepEqual(servers, defaultRtcConfig.iceServers)
+  // Hardcoded, not compared against the module's own constant: a wrong
+  // default must fail here.
+  assert.deepEqual(pc.config?.iceServers, [
+    {
+      urls: ['stun:stun.l.google.com:19302', 'stun:global.stun.twilio.com:3478'],
+    },
+  ])
   peer.destroy()
 })
 
