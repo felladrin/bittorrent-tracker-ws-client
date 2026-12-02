@@ -34,7 +34,9 @@ import {
 
 const DEFAULT_ANNOUNCE_PEERS = 50
 const DEFAULT_ANNOUNCE_INTERVAL_MS = 30_000
-const OFFER_TIMEOUT_MS = 50_000
+/** Default time to wait for an answer to an outgoing offer before dropping
+ * it; overridable per client via `offerTimeoutMs`. */
+export const DEFAULT_OFFER_TIMEOUT_MS = 50_000
 const MAX_OFFERS_PER_ANNOUNCE = 5
 
 type Timer = ReturnType<typeof setTimeout>
@@ -49,6 +51,9 @@ export interface TrackerHooks {
   /** RTCPeerConnection factory; undefined means offerless mode. */
   rtc: RtcApi | undefined
   rtcConfig?: RTCConfiguration | undefined
+  /** Milliseconds to wait for an answer to an outgoing offer before the
+   * offer peer is dropped. */
+  offerTimeoutMs: number
   emitPeer(peer: Peer): void
   emitUpdate(data: UpdateData): void
   emitScrape(data: ScrapeData): void
@@ -146,7 +151,7 @@ export function createTracker(
       const timeout = setTimeout(() => {
         pendingOffers.delete(offerIdHex)
         peer.destroy()
-      }, OFFER_TIMEOUT_MS)
+      }, hooks.offerTimeoutMs)
       unref(timeout)
       pendingOffers.set(offerIdHex, { peer, timeout })
       peer.once('signal', (signal) => {

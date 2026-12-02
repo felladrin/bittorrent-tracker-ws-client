@@ -27,6 +27,7 @@ export interface ClientOptions {
   wrtc?: RtcBundle | (() => RtcBundle)  // { RTCPeerConnection }, injectable for Node
   webrtc?: false                  // never send offers, even when an RTCPeerConnection is available
   timings?: TransportTimings      // reconnect/grace ms; first acquirer of a URL wins
+  offerTimeoutMs?: number         // ms to wait for an offer's answer before dropping it (default 50 s)
 }
 
 // Client events (typed emitter):
