@@ -25,6 +25,8 @@ export interface FakeTracker {
   url: string
   connections: FakeConnection[]
   last(): FakeConnection
+  /** Refuse the next N upgrade attempts (drive first-connect failures). */
+  refuseUpgrades(n: number): void
   close(): Promise<void>
 }
 
@@ -180,11 +182,17 @@ class Connection implements FakeConnection {
 
 export async function startFakeTracker(): Promise<FakeTracker> {
   const connections: FakeConnection[] = []
+  let refused = 0
   const server: Server = createServer((_req, res) => {
     res.writeHead(426)
     res.end()
   })
   server.on('upgrade', (req, socket) => {
+    if (refused > 0) {
+      refused -= 1
+      socket.destroy()
+      return
+    }
     const key = req.headers['sec-websocket-key']
     if (typeof key !== 'string') {
       socket.destroy()
@@ -210,6 +218,9 @@ export async function startFakeTracker(): Promise<FakeTracker> {
       const connection = connections.at(-1)
       if (connection === undefined) throw new Error('no connection yet')
       return connection
+    },
+    refuseUpgrades(n: number): void {
+      refused = n
     },
     close(): Promise<void> {
       for (const connection of connections) connection.close()

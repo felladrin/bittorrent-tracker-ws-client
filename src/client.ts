@@ -91,7 +91,19 @@ function normalizeAnnounceUrls(announce: string | string[]): string[] {
   const stripped = list.map((url) =>
     url.endsWith('/') ? url.slice(0, -1) : url,
   )
-  return [...new Set(stripped)]
+  const unique = [...new Set(stripped)]
+  // Validate before any tracker acquires a socket: a bad scheme would throw
+  // from the WebSocket constructor mid-construction and leak the pooled
+  // sockets of the trackers already created.
+  const invalid = unique.filter(
+    (url) => !url.startsWith('ws://') && !url.startsWith('wss://'),
+  )
+  if (invalid.length > 0) {
+    throw new TypeError(
+      `announce URLs must use ws:// or wss://: ${invalid.join(', ')}`,
+    )
+  }
+  return unique
 }
 
 export default class Client extends Emitter<ClientEvents> {

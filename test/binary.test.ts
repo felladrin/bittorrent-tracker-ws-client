@@ -36,6 +36,10 @@ test('hexToBin and binToHex compose', () => {
   assert.equal(binToHex(hexToBin(hex)), hex)
 })
 
+test('hexToBin maps each byte to the matching char code', () => {
+  assert.equal(hexToBin('ff00'), '\u00ff\u0000')
+})
+
 test('utf-8 text round-trip', () => {
   const text = 'ação ✓'
   assert.equal(bytesToText(textToBytes(text)), text)

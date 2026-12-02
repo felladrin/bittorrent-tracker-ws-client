@@ -108,6 +108,20 @@ export interface Peer {
   original (`index.js:405-409`); call `destroy()` to end announces.
 - Announce params pass through caller options verbatim; `left` is not
   defaulted (trackers read `left: 0` as "seeder").
+- `infoHash`/`peerId` are validated strictly: 40 hex chars or exactly 20
+  bytes, else the constructor throws; hex input is lowercased for storage.
+  The original accepted any string and used it as-is.
+- Announce URLs must be `ws://`/`wss://` strings; anything else throws a
+  `TypeError` from the constructor before any tracker acquires a socket.
+  The original accepted `Buffer` URLs and let the WebSocket constructor fail
+  later, mid-construction.
+- `scrape()` validates and encodes its `infoHash` hex synchronously, so bad
+  hex throws to the caller instead of surfacing from the connect-time queue.
+- When some offer peers fail before signaling, the announce goes out with the
+  offers that did signal (partial). The original would never send it.
+- A listener that throws during message dispatch surfaces as a `warning` on
+  that client; the shared socket and the other consumers are unaffected.
+- `numwant` is floored and clamped to `>= 0`.
 
 ## Wire protocol (webtorrent WS tracker)
 

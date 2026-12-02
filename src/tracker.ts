@@ -73,18 +73,17 @@ export function createTracker(
 ): Tracker {
   let destroyed = false
   let connected = false
-  /** Set when the socket died; cleared on the next open. Announces are
-   * dropped while set (the original's `reconnecting` early-return). */
+  /** Set when the socket dies, cleared on the next open. Announces are
+   * dropped while set (the original's `reconnecting` early-return), and the
+   * next open re-announces with default opts (no event). */
   let lost = false
-  /** True once the socket has opened at least once; a reconnect re-announces
-   * with default opts (no event), a first connect does not. */
-  let hadConnected = false
   let queue: Array<() => void> = []
   let trackerId: string | undefined
   let intervalTimer: Timer | undefined
   const pendingOffers = new Map<string, { peer: Peer; timeout: Timer }>()
 
   const send = (params: OutgoingAnnounce | OutgoingScrape): void => {
+    if (destroyed) return
     transport.send(JSON.stringify(params))
   }
 
@@ -190,9 +189,9 @@ export function createTracker(
       send(params)
       return
     }
-    const numwant = Math.min(
-      opts.numwant ?? DEFAULT_ANNOUNCE_PEERS,
-      MAX_OFFERS_PER_ANNOUNCE,
+    const numwant = Math.max(
+      0,
+      Math.floor(Math.min(opts.numwant ?? DEFAULT_ANNOUNCE_PEERS, MAX_OFFERS_PER_ANNOUNCE)),
     )
     generateOffers(numwant, (offers) => {
       params.numwant = numwant
@@ -203,39 +202,43 @@ export function createTracker(
 
   const scrape = (opts: ScrapeOptions): void => {
     if (destroyed) return
-    if (!connected) {
-      if (lost) return
-      queue.push(() => scrape(opts))
-      return
-    }
+    // Validate and encode before any queueing so a bad hex throws to the
+    // caller synchronously instead of poisoning the connect-time queue.
     const hashes =
       Array.isArray(opts.infoHash) && opts.infoHash.length > 0
         ? opts.infoHash.map((hex) => hexToBin(hex))
         : typeof opts.infoHash === 'string' && opts.infoHash.length > 0
           ? hexToBin(opts.infoHash)
           : hooks.infoHashBin
+    if (!connected) {
+      if (lost) return
+      queue.push(() => send({ action: 'scrape', info_hash: hashes }))
+      return
+    }
     send({ action: 'scrape', info_hash: hashes })
   }
 
   const handleAnnounceResponse = (data: AnnounceResponse): void => {
     // Shared sockets carry other torrents' messages; only scrape responses
-    // are unfiltered (they have no top-level info_hash).
+    // are unfiltered (they have no top-level info_hash). Truthiness checks
+    // below are deliberate, matching the original's handling of empty and
+    // null fields (index.js:197-213).
     if (data.info_hash !== hooks.infoHashBin) return
-    if (data.peer_id !== undefined && data.peer_id === hooks.peerIdBin) return
+    if (data.peer_id && data.peer_id === hooks.peerIdBin) return
 
     const failure = data['failure reason']
-    if (failure !== undefined) {
+    if (failure) {
       hooks.emitWarning(new Error(failure))
       return
     }
     const warning = data['warning message']
-    if (warning !== undefined) hooks.emitWarning(new Error(warning))
+    if (warning) hooks.emitWarning(new Error(warning))
 
-    const interval = data.interval ?? data['min interval']
-    if (interval !== undefined) startInterval(interval * 1000)
+    const interval = data.interval || data['min interval']
+    if (interval) startInterval(interval * 1000)
 
     const announcedTrackerId = data['tracker id']
-    if (announcedTrackerId !== undefined) trackerId = announcedTrackerId
+    if (announcedTrackerId) trackerId = announcedTrackerId
 
     if (data.complete != null) {
       hooks.emitUpdate(toUpdateData(data, url, hooks.infoHashHex))
@@ -319,8 +322,8 @@ export function createTracker(
     return {
       onOpen() {
         connected = true
-        const wasReconnect = hadConnected
-        hadConnected = true
+        const wasReconnect = lost
+        lost = false
         const queued = queue
         queue = []
         for (const call of queued) call()

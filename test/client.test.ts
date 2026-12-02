@@ -389,3 +389,188 @@ test('required options throw the original error messages', () => {
     /infoHash/,
   )
 })
+
+test('a refused first connect recovers with a default announce', async (t) => {
+  // The upgrade is refused before the client ever opened a socket: the
+  // successful reconnect must still announce, with no event.
+  const tracker = await startFakeTracker()
+  tracker.refuseUpgrades(1)
+  const client = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    wrtc: { RTCPeerConnection: FakeRtc },
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await client.destroy()
+    await tracker.close()
+  })
+  client.start()
+  const conn = await firstConnection(tracker)
+  const message = await conn.nextMessage((m) => m.action === 'announce')
+  assert.equal(message.event, undefined)
+})
+
+test('announces during backoff are dropped; reconnect re-announces once', async (t) => {
+  const { tracker, client } = await setup(t, {
+    timings: {
+      reconnectMinMs: 200,
+      reconnectMaxMs: 200,
+      reconnectVarianceMs: 50,
+      destroyGraceMs: 20,
+    },
+  })
+  client.start()
+  const first = await firstConnection(tracker)
+  await first.nextMessage((m) => m.event === 'started')
+  first.close()
+  await delay(50) // the client processes the close and enters backoff
+  client.update() // dropped while lost; the reconnect announce covers it
+  const second = await firstConnection(tracker, 2)
+  const message = await second.nextMessage((m) => m.action === 'announce')
+  assert.equal(message.event, undefined)
+  await delay(100)
+  const announces = second.messages
+    .map((raw) => JSON.parse(raw) as Record<string, unknown>)
+    .filter((m) => m.action === 'announce')
+  assert.equal(announces.length, 1)
+})
+
+test('a client joining during backoff reconnects immediately', async (t) => {
+  const tracker = await startFakeTracker()
+  const slow = {
+    reconnectMinMs: 5000,
+    reconnectMaxMs: 5000,
+    reconnectVarianceMs: 0,
+    destroyGraceMs: 20,
+  }
+  const client1 = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    webrtc: false,
+    timings: slow,
+  })
+  t.after(async () => {
+    await client1.destroy()
+    await tracker.close()
+  })
+  client1.start()
+  const first = await firstConnection(tracker)
+  first.close()
+  await delay(50) // client1 is now in a 5 s backoff
+  const client2 = new Client({
+    infoHash: OTHER_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    webrtc: false,
+    timings: slow,
+  })
+  t.after(async () => {
+    await client2.destroy()
+  })
+  const joinedAt = Date.now()
+  const second = await firstConnection(tracker, 2)
+  assert.ok(
+    Date.now() - joinedAt < 1000,
+    'joining during backoff must not wait for the backoff timer',
+  )
+  // client1's reconnect announce arrives on the fresh socket, event-less.
+  const message = await second.nextMessage((m) => m.action === 'announce')
+  assert.equal(message.event, undefined)
+})
+
+test('stop and complete announces carry no offers', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.offers !== undefined)
+  client.stop()
+  const stopped = await conn.nextMessage((m) => m.event === 'stopped')
+  assert.equal('offers' in stopped, false)
+  client.complete()
+  const completed = await conn.nextMessage((m) => m.event === 'completed')
+  assert.equal('offers' in completed, false)
+})
+
+test('getAnnounceOpts overrides caller announce options', async (t) => {
+  const { tracker, client } = await setup(t, {
+    getAnnounceOpts: () => ({ uploaded: 111, downloaded: 222, numwant: 2 }),
+  })
+  client.start({ uploaded: 0, downloaded: 0, numwant: 5 })
+  const conn = await firstConnection(tracker)
+  const message = await conn.nextMessage((m) => m.action === 'announce')
+  assert.equal(message.uploaded, 111)
+  assert.equal(message.downloaded, 222)
+  assert.equal(message.numwant, 2)
+  assert.equal((message.offers as unknown[]).length, 2)
+})
+
+test('a peer failing before connect surfaces as a client warning', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  FakeRtc.failSetRemote = true
+  t.after(() => {
+    FakeRtc.failSetRemote = false
+  })
+  const warningPromise = onceWarning(client)
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      peer_id: hexToBin(FOREIGN_ID),
+      offer: { type: 'offer', sdp: 'v=0 fake offer' },
+      offer_id: hexToBin('ff'.repeat(20)),
+    }),
+  )
+  const warning = await warningPromise
+  assert.match(
+    warning.message,
+    /^Connection error: fake setRemoteDescription failure$/,
+  )
+  await delay(50)
+  const answered = conn.messages.some(
+    (raw) =>
+      (JSON.parse(raw) as Record<string, unknown>).answer !== undefined,
+  )
+  assert.equal(answered, false)
+})
+
+test('a throwing listener becomes a warning and keeps the socket', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  client.on('update', () => {
+    throw new Error('listener exploded')
+  })
+  const warningPromise = onceWarning(client)
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      complete: 1,
+    }),
+  )
+  assert.match((await warningPromise).message, /listener exploded/)
+  // The shared socket stays usable for everything after the exception.
+  const scrapePromise = new Promise<ScrapeData>((resolve) =>
+    client.once('scrape', resolve),
+  )
+  conn.sendText(
+    JSON.stringify({
+      action: 'scrape',
+      files: { [hexToBin(INFO_HASH)]: { complete: 4 } },
+    }),
+  )
+  assert.equal((await scrapePromise).complete, 4)
+})
+
+test('scrape validates hex synchronously before queueing', async (t) => {
+  const { tracker, client } = await setup(t)
+  assert.throws(() => client.scrape({ infoHash: ['not-hex'] }), TypeError)
+  assert.throws(() => client.scrape({ infoHash: 'zz' }), TypeError)
+})

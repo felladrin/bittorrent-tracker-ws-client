@@ -1,6 +1,7 @@
-// One live smoke test against a real public tracker. It skips (never fails)
-// when the network or the tracker is unavailable, so the suite stays green
-// offline while still proving the wire format against a real tracker.
+// One live smoke test against a real public tracker. It skips only when the
+// socket itself cannot connect, so the suite stays green offline while still
+// proving the wire format against a real tracker. Any tracker-level warning
+// (failure reason, malformed response) is a protocol bug and must fail.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -20,19 +21,24 @@ test('live announce against a public webtorrent tracker', async (t) => {
   try {
     client.start()
     const outcome = await new Promise<
-      { kind: 'update'; complete: unknown } | { kind: 'warning' } | { kind: 'timeout' }
+      | { kind: 'update'; complete: unknown }
+      | { kind: 'warning'; message: string }
+      | { kind: 'timeout' }
     >((resolve) => {
       const timer = setTimeout(() => resolve({ kind: 'timeout' }), 20_000)
       client.once('update', (data) => {
         clearTimeout(timer)
         resolve({ kind: 'update', complete: data.complete })
       })
-      client.once('warning', () => {
+      client.once('warning', (err) => {
         clearTimeout(timer)
-        resolve({ kind: 'warning' })
+        resolve({ kind: 'warning', message: err.message })
       })
     })
     if (outcome.kind === 'warning') {
+      if (!/WebSocket error/.test(outcome.message)) {
+        assert.fail(`unexpected tracker warning: ${outcome.message}`)
+      }
       t.skip('network unavailable (socket error)')
       return
     }

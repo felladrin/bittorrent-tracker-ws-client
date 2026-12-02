@@ -95,7 +95,20 @@ class Transport {
   }
 
   #notify(visit: (consumer: TransportConsumer) => void): void {
-    for (const consumer of [...this.#consumers]) visit(consumer)
+    for (const consumer of [...this.#consumers]) {
+      try {
+        visit(consumer)
+      } catch (err) {
+        // One consumer's exception (a throwing user listener, bad scrape
+        // hex) must not starve the other consumers of this shared socket.
+        try {
+          consumer.onWarning(err instanceof Error ? err : new Error(String(err)))
+        } catch {
+          // A consumer that fails while being warned about a failure is
+          // beyond helping; the socket stays healthy for the others.
+        }
+      }
+    }
   }
 
   #connect(): void {

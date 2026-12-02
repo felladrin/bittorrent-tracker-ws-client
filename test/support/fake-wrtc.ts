@@ -56,9 +56,12 @@ export class FakeRtc implements RtcConnectionLike {
   static instances: FakeRtc[] = []
   /** Tests set this false to drive ICE completion by hand. */
   static autoIceComplete = true
+  /** Tests set this true to make setRemoteDescription reject. */
+  static failSetRemote = false
 
   iceGatheringState = 'new'
   connectionState = 'new'
+  iceConnectionState: string | undefined = undefined
   localDescription: { type: string; sdp: string } | null = null
   remoteDescription: { type: string; sdp: string } | null = null
   ondatachannel: ((event: { channel: RtcDataChannelLike }) => void) | null = null
@@ -97,6 +100,7 @@ export class FakeRtc implements RtcConnectionLike {
   }
 
   async setRemoteDescription(description: { type: string; sdp: string }): Promise<void> {
+    if (FakeRtc.failSetRemote) throw new Error('fake setRemoteDescription failure')
     this.remoteDescription = { ...description }
     this.#maybeConnect()
   }
@@ -129,6 +133,15 @@ export class FakeRtc implements RtcConnectionLike {
   fail(): void {
     this.connectionState = 'failed'
     this.#emit('connectionstatechange')
+  }
+
+  failIce(): void {
+    this.iceConnectionState = 'failed'
+    this.#emit('iceconnectionstatechange')
+  }
+
+  get channel(): FakeDataChannel | undefined {
+    return this.#channel
   }
 
   link(partner: FakeRtc): void {

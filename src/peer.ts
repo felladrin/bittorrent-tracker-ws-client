@@ -39,6 +39,7 @@ export interface RtcDataChannelLike {
 export interface RtcConnectionLike {
   iceGatheringState: string
   connectionState: string
+  iceConnectionState?: string | undefined
   localDescription?: { type: string; sdp: string } | null
   ondatachannel: ((event: { channel: RtcDataChannelLike }) => void) | null
   createDataChannel(label: string): RtcDataChannelLike
@@ -71,6 +72,8 @@ export interface PeerOptions {
   initiator: boolean
   rtc: RtcApi
   rtcConfig?: RTCConfiguration | undefined
+  /** Cap on waiting for ICE gathering; tests shorten it, production keeps 5 s. */
+  iceCompleteTimeoutMs?: number | undefined
 }
 
 // simple-peer's filterTrickle (its issue #354): when trickle is disabled,
@@ -97,6 +100,7 @@ export class Peer extends Emitter<PeerEvents> {
   #pc: RtcConnectionLike
   #channel: RtcDataChannelLike | undefined
   #initiator: boolean
+  #iceTimeoutMs: number
   #destroyed = false
   #closed = false
   connected = false
@@ -105,8 +109,10 @@ export class Peer extends Emitter<PeerEvents> {
     super()
     this.#initiator = options.initiator
     this.#rtc = options.rtc
+    this.#iceTimeoutMs = options.iceCompleteTimeoutMs ?? ICE_COMPLETE_TIMEOUT_MS
     this.#pc = new options.rtc({ ...defaultRtcConfig, ...options.rtcConfig })
     this.#pc.addEventListener('connectionstatechange', this.#onConnectionStateChange)
+    this.#pc.addEventListener('iceconnectionstatechange', this.#onConnectionStateChange)
     if (options.initiator) {
       // Default simple-peer channel: ordered, reliable, random label.
       this.#channel = this.#pc.createDataChannel(randomIdHex())
@@ -158,6 +164,10 @@ export class Peer extends Emitter<PeerEvents> {
     if (this.#destroyed) return
     this.#destroyed = true
     this.#pc.removeEventListener('connectionstatechange', this.#onConnectionStateChange)
+    this.#pc.removeEventListener(
+      'iceconnectionstatechange',
+      this.#onConnectionStateChange,
+    )
     try {
       this.#channel?.close()
     } catch {
@@ -172,7 +182,12 @@ export class Peer extends Emitter<PeerEvents> {
   }
 
   #onConnectionStateChange = (): void => {
-    if (this.#pc.connectionState === 'failed') {
+    // simple-peer watches both: some wrtc implementations only report
+    // failures through iceConnectionState.
+    if (
+      this.#pc.connectionState === 'failed' ||
+      this.#pc.iceConnectionState === 'failed'
+    ) {
       this.#fail(new Error('Connection failed.'))
     }
   }
@@ -205,7 +220,10 @@ export class Peer extends Emitter<PeerEvents> {
       this.#fail(new Error('Data channel error'))
     }
     channel.onclose = () => {
-      this.#emitClosed()
+      // A closed channel means the connection is over; tear the whole peer
+      // down (simple-peer destroys itself on channel close) so no
+      // half-open RTCPeerConnection leaks.
+      this.destroy()
     }
   }
 
@@ -226,7 +244,7 @@ export class Peer extends Emitter<PeerEvents> {
       const check = (): void => {
         if (this.#pc.iceGatheringState === 'complete') finish()
       }
-      const cap = setTimeout(finish, ICE_COMPLETE_TIMEOUT_MS)
+      const cap = setTimeout(finish, this.#iceTimeoutMs)
       ;(cap as { unref?: () => void }).unref?.()
       this.#pc.addEventListener('icegatheringstatechange', check)
     })

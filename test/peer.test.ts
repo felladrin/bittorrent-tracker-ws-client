@@ -94,6 +94,51 @@ test('connection failure surfaces as error and destroys the peer', async () => {
   assert.equal(peer.destroyed, true)
 })
 
+test('an iceConnectionState-only failure surfaces too', async () => {
+  FakeRtc.instances.length = 0
+  const peer = new Peer({ initiator: true, rtc: FakeRtc })
+  const pc = FakeRtc.instances.at(-1)
+  assert.ok(pc)
+  const errorPromise = new Promise<Error>((resolve) =>
+    peer.once('error', resolve),
+  )
+  pc.failIce()
+  assert.match((await errorPromise).message, /Connection failed/)
+  assert.equal(peer.destroyed, true)
+})
+
+test('a closed data channel tears the whole peer down', async () => {
+  FakeRtc.instances.length = 0
+  const peer = new Peer({ initiator: true, rtc: FakeRtc })
+  const pc = FakeRtc.instances.at(-1)
+  assert.ok(pc)
+  const events: string[] = []
+  peer.on('close', () => events.push('close'))
+  peer.on('end', () => events.push('end'))
+  pc.channel?.close()
+  assert.equal(peer.destroyed, true)
+  assert.deepEqual(events, ['close', 'end'])
+})
+
+test('signal still arrives when ICE gathering never completes', async () => {
+  FakeRtc.autoIceComplete = false
+  try {
+    const peer = new Peer({
+      initiator: true,
+      rtc: FakeRtc,
+      iceCompleteTimeoutMs: 50,
+    })
+    const signals: Array<{ type: string }> = []
+    peer.on('signal', (signal) => signals.push(signal))
+    await tick(150)
+    assert.equal(signals.length, 1)
+    assert.equal(signals[0]?.type, 'offer')
+    peer.destroy()
+  } finally {
+    FakeRtc.autoIceComplete = true
+  }
+})
+
 test('channel close emits close and end once', async () => {
   FakeRtc.instances.length = 0
   const peer = new Peer({ initiator: true, rtc: FakeRtc })
