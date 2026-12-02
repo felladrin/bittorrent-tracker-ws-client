@@ -1,0 +1,378 @@
+// One tracker: the (client, announce URL) pair. Builds announce/scrape
+// messages, routes responses, keeps the periodic announce timer and the
+// offer/answer bookkeeping. The socket itself is shared and lives in
+// transport.ts.
+
+import { binToHex, hexToBin, randomIdHex } from './binary.ts'
+import { Peer, type RtcApi } from './peer.ts'
+import {
+  decodeMessage,
+  isAnnounceResponse,
+  isScrapeResponse,
+  toUpdateData,
+  type AnnounceOptions,
+  type AnnounceResponse,
+  type OutgoingAnnounce,
+  type OutgoingOffer,
+  type OutgoingScrape,
+  type RtcAnswerDescription,
+  type RtcOfferDescription,
+  type ScrapeData,
+  type ScrapeOptions,
+  type ScrapeResponse,
+  type UpdateData,
+} from './protocol.ts'
+import {
+  acquire,
+  defaultTimings,
+  type TransportConsumer,
+  type TransportHandle,
+  type TransportTimings,
+} from './transport.ts'
+
+const DEFAULT_ANNOUNCE_PEERS = 50
+const DEFAULT_ANNOUNCE_INTERVAL_MS = 30_000
+const OFFER_TIMEOUT_MS = 50_000
+const MAX_OFFERS_PER_ANNOUNCE = 5
+
+type Timer = ReturnType<typeof setTimeout>
+
+export interface TrackerHooks {
+  /** This client's info hash as a binary string (wire form). */
+  infoHashBin: string
+  /** This client's info hash as hex (payload form). */
+  infoHashHex: string
+  /** This client's peer id as a binary string (wire form). */
+  peerIdBin: string
+  /** RTCPeerConnection factory; undefined means offerless mode. */
+  rtc: RtcApi | undefined
+  rtcConfig?: RTCConfiguration | undefined
+  emitPeer(peer: Peer): void
+  emitUpdate(data: UpdateData): void
+  emitScrape(data: ScrapeData): void
+  emitWarning(err: Error): void
+  defaultAnnounceOpts(): AnnounceOptions
+}
+
+export interface Tracker {
+  announce(opts: AnnounceOptions): void
+  scrape(opts: ScrapeOptions): void
+  /** undefined arms the default interval; 0 disables the periodic announce. */
+  setInterval(intervalMs?: number): void
+  destroy(): Promise<void>
+}
+
+function unref(timer: Timer): void {
+  ;(timer as { unref?: () => void }).unref?.()
+}
+
+export function createTracker(
+  url: string,
+  hooks: TrackerHooks,
+  timings: TransportTimings = defaultTimings,
+): Tracker {
+  let destroyed = false
+  let connected = false
+  /** Set when the socket died; cleared on the next open. Announces are
+   * dropped while set (the original's `reconnecting` early-return). */
+  let lost = false
+  /** True once the socket has opened at least once; a reconnect re-announces
+   * with default opts (no event), a first connect does not. */
+  let hadConnected = false
+  let queue: Array<() => void> = []
+  let trackerId: string | undefined
+  let intervalTimer: Timer | undefined
+  const pendingOffers = new Map<string, { peer: Peer; timeout: Timer }>()
+
+  const send = (params: OutgoingAnnounce | OutgoingScrape): void => {
+    transport.send(JSON.stringify(params))
+  }
+
+  const startInterval = (intervalMs: number): void => {
+    if (intervalTimer !== undefined) clearInterval(intervalTimer)
+    intervalTimer = undefined
+    if (intervalMs > 0) {
+      intervalTimer = setInterval(() => {
+        announce(hooks.defaultAnnounceOpts())
+      }, intervalMs)
+      unref(intervalTimer)
+    }
+  }
+
+  const createTrackedPeer = (initiator: boolean): Peer => {
+    if (hooks.rtc === undefined) throw new Error('WebRTC is not available')
+    const peer = new Peer({
+      initiator,
+      rtc: hooks.rtc,
+      ...(hooks.rtcConfig !== undefined ? { rtcConfig: hooks.rtcConfig } : {}),
+    })
+    // The original turns pre-connect peer errors into client warnings and
+    // destroys the peer; after connect the consumer owns the error.
+    const onError = (err: Error): void => {
+      hooks.emitWarning(new Error(`Connection error: ${err.message}`))
+      peer.destroy()
+    }
+    const onConnect = (): void => {
+      peer.off('error', onError)
+    }
+    peer.on('error', onError)
+    peer.once('connect', onConnect)
+    return peer
+  }
+
+  const generateOffers = (
+    numwant: number,
+    done: (offers: OutgoingOffer[]) => void,
+  ): void => {
+    const offers: OutgoingOffer[] = []
+    let settled = 0
+    const settle = (): void => {
+      settled += 1
+      if (settled === numwant) done(offers)
+    }
+    for (let i = 0; i < numwant; i++) {
+      const offerIdHex = randomIdHex()
+      const peer = createTrackedPeer(true)
+      let signaled = false
+      const timeout = setTimeout(() => {
+        // The answer never arrived: drop the peer (original trackerTimeout).
+        // The offer itself was already counted when it signaled.
+        pendingOffers.delete(offerIdHex)
+        peer.destroy()
+      }, OFFER_TIMEOUT_MS)
+      unref(timeout)
+      pendingOffers.set(offerIdHex, { peer, timeout })
+      peer.once('signal', (signal) => {
+        signaled = true
+        offers.push({
+          offer: signal as RtcOfferDescription,
+          offer_id: hexToBin(offerIdHex),
+        })
+        settle()
+      })
+      // An offer peer that fails before signaling must not stall the announce
+      // forever (the original would hang here): settle with what we have.
+      peer.once('error', () => {
+        const pending = pendingOffers.get(offerIdHex)
+        if (pending !== undefined) {
+          clearTimeout(pending.timeout)
+          pendingOffers.delete(offerIdHex)
+        }
+        if (!signaled) {
+          signaled = true
+          settle()
+        }
+      })
+    }
+    if (numwant === 0) done(offers)
+  }
+
+  const announce = (opts: AnnounceOptions): void => {
+    if (destroyed) return
+    if (!connected) {
+      if (lost) return
+      queue.push(() => announce(opts))
+      return
+    }
+    const params: OutgoingAnnounce = {
+      ...opts,
+      action: 'announce',
+      info_hash: hooks.infoHashBin,
+      peer_id: hooks.peerIdBin,
+    }
+    if (trackerId !== undefined) params.trackerid = trackerId
+    if (opts.event === 'stopped' || opts.event === 'completed') {
+      send(params)
+      return
+    }
+    if (hooks.rtc === undefined) {
+      // Offerless mode: announce without offers, numwant passes through.
+      send(params)
+      return
+    }
+    const numwant = Math.min(
+      opts.numwant ?? DEFAULT_ANNOUNCE_PEERS,
+      MAX_OFFERS_PER_ANNOUNCE,
+    )
+    generateOffers(numwant, (offers) => {
+      params.numwant = numwant
+      params.offers = offers
+      send(params)
+    })
+  }
+
+  const scrape = (opts: ScrapeOptions): void => {
+    if (destroyed) return
+    if (!connected) {
+      if (lost) return
+      queue.push(() => scrape(opts))
+      return
+    }
+    const hashes =
+      Array.isArray(opts.infoHash) && opts.infoHash.length > 0
+        ? opts.infoHash.map((hex) => hexToBin(hex))
+        : typeof opts.infoHash === 'string' && opts.infoHash.length > 0
+          ? hexToBin(opts.infoHash)
+          : hooks.infoHashBin
+    send({ action: 'scrape', info_hash: hashes })
+  }
+
+  const handleAnnounceResponse = (data: AnnounceResponse): void => {
+    // Shared sockets carry other torrents' messages; only scrape responses
+    // are unfiltered (they have no top-level info_hash).
+    if (data.info_hash !== hooks.infoHashBin) return
+    if (data.peer_id !== undefined && data.peer_id === hooks.peerIdBin) return
+
+    const failure = data['failure reason']
+    if (failure !== undefined) {
+      hooks.emitWarning(new Error(failure))
+      return
+    }
+    const warning = data['warning message']
+    if (warning !== undefined) hooks.emitWarning(new Error(warning))
+
+    const interval = data.interval ?? data['min interval']
+    if (interval !== undefined) startInterval(interval * 1000)
+
+    const announcedTrackerId = data['tracker id']
+    if (announcedTrackerId !== undefined) trackerId = announcedTrackerId
+
+    if (data.complete != null) {
+      hooks.emitUpdate(toUpdateData(data, url, hooks.infoHashHex))
+    }
+
+    if (data.offer !== undefined && data.peer_id !== undefined) {
+      if (hooks.rtc === undefined) return // offerless mode drops offers
+      const remotePeerIdBin = data.peer_id
+      const offerIdBin = data.offer_id
+      const peer = createTrackedPeer(false)
+      peer.id = binToHex(remotePeerIdBin)
+      peer.once('signal', (answer) => {
+        const params: OutgoingAnnounce = {
+          action: 'announce',
+          info_hash: hooks.infoHashBin,
+          peer_id: hooks.peerIdBin,
+          to_peer_id: remotePeerIdBin,
+          answer: answer as RtcAnswerDescription,
+          ...(offerIdBin !== undefined ? { offer_id: offerIdBin } : {}),
+        }
+        if (trackerId !== undefined) params.trackerid = trackerId
+        send(params)
+      })
+      hooks.emitPeer(peer)
+      peer.signal(data.offer)
+    }
+
+    if (
+      data.answer !== undefined &&
+      data.peer_id !== undefined &&
+      data.offer_id !== undefined
+    ) {
+      const pending = pendingOffers.get(binToHex(data.offer_id))
+      if (pending !== undefined) {
+        clearTimeout(pending.timeout)
+        pendingOffers.delete(binToHex(data.offer_id))
+        pending.peer.id = binToHex(data.peer_id)
+        hooks.emitPeer(pending.peer)
+        pending.peer.signal(data.answer)
+      }
+      // Unknown offer ids are silently ignored, as in the original.
+    }
+  }
+
+  const handleScrapeResponse = (data: ScrapeResponse): void => {
+    const files = data.files ?? {}
+    const keys = Object.keys(files)
+    if (keys.length === 0) {
+      hooks.emitWarning(new Error('invalid scrape response'))
+      return
+    }
+    for (const infoHashBin of keys) {
+      hooks.emitScrape({
+        ...(files[infoHashBin] ?? {}),
+        announce: url,
+        infoHash: binToHex(infoHashBin),
+      })
+    }
+  }
+
+  const handleMessage = (text: string): void => {
+    const message = decodeMessage(text)
+    if (message === undefined) {
+      hooks.emitWarning(new Error('Invalid tracker response'))
+      return
+    }
+    if (isAnnounceResponse(message)) {
+      handleAnnounceResponse(message)
+    } else if (isScrapeResponse(message)) {
+      handleScrapeResponse(message)
+    } else {
+      // The original tore the tracker down and reconnected here; a malformed
+      // message must not kill a socket shared by other trackers.
+      hooks.emitWarning(
+        new Error(`invalid action in WS response: ${String(message.action)}`),
+      )
+    }
+  }
+
+  function createConsumer(): TransportConsumer {
+    return {
+      onOpen() {
+        connected = true
+        const wasReconnect = hadConnected
+        hadConnected = true
+        const queued = queue
+        queue = []
+        for (const call of queued) call()
+        if (wasReconnect) announce(hooks.defaultAnnounceOpts())
+      },
+      onMessage(text) {
+        if (destroyed) return
+        handleMessage(text)
+      },
+      onLost() {
+        connected = false
+        lost = true
+        queue = []
+        // The original's destroy-on-close side effects: stop the periodic
+        // announce and drop unanswered offers. The tracker id survives.
+        if (intervalTimer !== undefined) {
+          clearInterval(intervalTimer)
+          intervalTimer = undefined
+        }
+        for (const { peer, timeout } of pendingOffers.values()) {
+          clearTimeout(timeout)
+          peer.destroy()
+        }
+        pendingOffers.clear()
+      },
+      onWarning(err) {
+        if (destroyed) return
+        hooks.emitWarning(err)
+      },
+    }
+  }
+
+  // Acquired last: attach may invoke onOpen synchronously when the pooled
+  // socket is already open, and onOpen must see fully initialized state.
+  const transport: TransportHandle = acquire(url, createConsumer(), timings)
+
+  return {
+    announce,
+    scrape,
+    setInterval(intervalMs = DEFAULT_ANNOUNCE_INTERVAL_MS) {
+      startInterval(intervalMs)
+    },
+    async destroy() {
+      if (destroyed) return
+      destroyed = true
+      if (intervalTimer !== undefined) clearInterval(intervalTimer)
+      for (const { peer, timeout } of pendingOffers.values()) {
+        clearTimeout(timeout)
+        peer.destroy()
+      }
+      pendingOffers.clear()
+      await transport.release()
+    },
+  }
+}

@@ -1,0 +1,125 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { Peer } from '../src/peer.ts'
+import { bytesToText } from '../src/binary.ts'
+import { FakeRtc, tick } from './support/fake-wrtc.ts'
+
+test('initiator signals a trickle-free offer after ICE completion', async () => {
+  FakeRtc.instances.length = 0
+  const signals: Array<{ type: string; sdp: string }> = []
+  const peer = new Peer({ initiator: true, rtc: FakeRtc })
+  peer.on('signal', (signal) => signals.push(signal))
+  await tick(10)
+  assert.equal(signals.length, 1)
+  assert.equal(signals[0]?.type, 'offer')
+  assert.ok(!signals[0]?.sdp.includes('a=ice-options:trickle'))
+  assert.ok(signals[0]?.sdp.includes('fake offer'))
+  const pc = FakeRtc.instances.at(-1)
+  assert.ok(pc)
+  assert.equal(pc.dataChannelCalls.length, 1)
+  assert.equal(pc.dataChannelCalls[0]?.hadConfig, false)
+  assert.match(pc.dataChannelCalls[0]?.label ?? '', /^[\da-f]{40}$/)
+  peer.destroy()
+})
+
+test('rtcConfig shallow-merges over the default ICE servers', async () => {
+  FakeRtc.instances.length = 0
+  const peer = new Peer({
+    initiator: true,
+    rtc: FakeRtc,
+    rtcConfig: { iceServers: [] },
+  })
+  await tick(5)
+  const pc = FakeRtc.instances.at(-1)
+  assert.ok(pc)
+  assert.deepEqual(pc.config, { iceServers: [] })
+  peer.destroy()
+})
+
+test('default config carries the simple-peer STUN servers', async () => {
+  FakeRtc.instances.length = 0
+  const peer = new Peer({ initiator: true, rtc: FakeRtc })
+  await tick(5)
+  const pc = FakeRtc.instances.at(-1)
+  assert.ok(pc)
+  const servers = pc.config?.iceServers
+  assert.ok(Array.isArray(servers) && servers.length === 1)
+  peer.destroy()
+})
+
+test('two peers connect and exchange data', async () => {
+  FakeRtc.instances.length = 0
+  const initiator = new Peer({ initiator: true, rtc: FakeRtc })
+  const receiver = new Peer({ initiator: false, rtc: FakeRtc })
+  const pcInitiator = FakeRtc.instances.at(-2)
+  const pcReceiver = FakeRtc.instances.at(-1)
+  assert.ok(pcInitiator && pcReceiver)
+  initiator.on('signal', (signal) => receiver.signal(signal))
+  receiver.on('signal', (signal) => initiator.signal(signal))
+  pcInitiator.link(pcReceiver)
+  const connectedInitiator = new Promise<void>((resolve) =>
+    initiator.once('connect', () => resolve()),
+  )
+  const connectedReceiver = new Promise<void>((resolve) =>
+    receiver.once('connect', () => resolve()),
+  )
+  await Promise.all([connectedInitiator, connectedReceiver])
+  assert.equal(initiator.connected, true)
+  assert.equal(receiver.connected, true)
+  const dataPromise = new Promise<Uint8Array>((resolve) =>
+    receiver.once('data', resolve),
+  )
+  initiator.send('hello')
+  assert.deepEqual(bytesToText(await dataPromise), 'hello')
+  const back = new Promise<Uint8Array>((resolve) =>
+    initiator.once('data', resolve),
+  )
+  receiver.send(Uint8Array.from([1, 2, 3]))
+  assert.deepEqual(await back, Uint8Array.from([1, 2, 3]))
+  initiator.destroy()
+  receiver.destroy()
+})
+
+test('connection failure surfaces as error and destroys the peer', async () => {
+  FakeRtc.instances.length = 0
+  const peer = new Peer({ initiator: true, rtc: FakeRtc })
+  const pc = FakeRtc.instances.at(-1)
+  assert.ok(pc)
+  const errorPromise = new Promise<Error>((resolve) =>
+    peer.once('error', resolve),
+  )
+  pc.fail()
+  assert.match((await errorPromise).message, /Connection failed/)
+  assert.equal(peer.destroyed, true)
+})
+
+test('channel close emits close and end once', async () => {
+  FakeRtc.instances.length = 0
+  const peer = new Peer({ initiator: true, rtc: FakeRtc })
+  const events: string[] = []
+  peer.on('close', () => events.push('close'))
+  peer.on('end', () => events.push('end'))
+  peer.destroy()
+  peer.destroy()
+  assert.deepEqual(events, ['close', 'end'])
+})
+
+test('signaling after destroy throws', async () => {
+  const peer = new Peer({ initiator: false, rtc: FakeRtc })
+  peer.destroy()
+  assert.throws(() => peer.signal({ type: 'offer', sdp: 'x' }), /cannot signal/)
+})
+
+test('invalid signal data fails the peer', async () => {
+  const peer = new Peer({ initiator: false, rtc: FakeRtc })
+  const errorPromise = new Promise<Error>((resolve) => peer.once('error', resolve))
+  peer.signal({ nonsense: true } as unknown as { type: string; sdp: string })
+  assert.match((await errorPromise).message, /invalid signal/)
+})
+
+test('send before connect throws', () => {
+  const peer = new Peer({ initiator: false, rtc: FakeRtc })
+  assert.throws(() => peer.send('x'), /Not connected/)
+  peer.destroy()
+})
