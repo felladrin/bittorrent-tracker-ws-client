@@ -613,3 +613,158 @@ test('destroy grace ends early when the tracker answers', async (t) => {
     'a response during the grace period must release the socket at once',
   )
 })
+
+test('malformed and non-ws announce URLs throw before pooling any socket', async (t) => {
+  const tracker = await startFakeTracker()
+  const valid = tracker.url.replace(/\/$/, '')
+  t.after(async () => {
+    await tracker.close()
+  })
+  assert.throws(
+    () =>
+      new Client({
+        infoHash: INFO_HASH,
+        peerId: PEER_ID,
+        announce: [tracker.url, 'udp://tracker.example', 'wss://bad host'],
+        webrtc: false,
+        timings: FAST_TIMINGS,
+      }),
+    TypeError,
+  )
+  assert.equal(hasPooledSocket(valid), false)
+  assert.equal(tracker.connections.length, 0)
+  // Scheme casing is accepted, as WebSocket itself accepts it.
+  const client = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: 'WS://127.0.0.1:1/',
+    webrtc: false,
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await client.destroy()
+  })
+})
+
+test('interval falls back to min interval; null failure reason is ignored', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  const updatePromise = onceUpdate(client)
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      'failure reason': null,
+      complete: 2,
+      interval: 0,
+      'min interval': 0.05,
+    }),
+  )
+  assert.equal((await updatePromise).complete, 2)
+  // min interval (0.05 s) drives the periodic announce; interval: 0 must
+  // not disable it, matching the original's `||` fallback.
+  const followUp = await conn.nextMessage(
+    (m) => m.action === 'announce' && m.event === undefined,
+  )
+  assert.equal(followUp.numwant, 5)
+})
+
+test('no answer goes out after the client is destroyed', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  FakeRtc.autoIceComplete = false
+  try {
+    conn.sendText(
+      JSON.stringify({
+        action: 'announce',
+        info_hash: hexToBin(INFO_HASH),
+        peer_id: hexToBin(FOREIGN_ID),
+        offer: { type: 'offer', sdp: 'v=0 fake offer' },
+        offer_id: hexToBin('ff'.repeat(20)),
+      }),
+    )
+    await oncePeer(client)
+    const pc = FakeRtc.instances.at(-1)
+    assert.ok(pc)
+    await client.destroy()
+    pc.completeIce() // the answer would signal now, if the tracker still accepted sends
+    await delay(50)
+    const answered = conn.messages.some(
+      (raw) =>
+        (JSON.parse(raw) as Record<string, unknown>).answer !== undefined,
+    )
+    assert.equal(answered, false)
+  } finally {
+    FakeRtc.autoIceComplete = true
+  }
+})
+
+test('one client throwing does not starve the other client on the shared socket', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  const other = new Client({
+    infoHash: OTHER_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    webrtc: false,
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await other.destroy()
+  })
+  client.on('scrape', () => {
+    throw new Error('client one exploded')
+  })
+  const warningPromise = onceWarning(client)
+  const scrapePromise = new Promise<ScrapeData>((resolve) =>
+    other.once('scrape', resolve),
+  )
+  conn.sendText(
+    JSON.stringify({
+      action: 'scrape',
+      files: { [hexToBin(OTHER_HASH)]: { complete: 7 } },
+    }),
+  )
+  assert.match((await warningPromise).message, /client one exploded/)
+  assert.equal((await scrapePromise).complete, 7)
+})
+
+test('a throwing peer listener destroys the peer instead of leaking it', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  client.on('peer', () => {
+    throw new Error('peer listener exploded')
+  })
+  const warningPromise = onceWarning(client)
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      peer_id: hexToBin(FOREIGN_ID),
+      offer: { type: 'offer', sdp: 'v=0 fake offer' },
+      offer_id: hexToBin('ff'.repeat(20)),
+    }),
+  )
+  assert.match((await warningPromise).message, /peer listener exploded/)
+  await delay(50)
+  const answered = conn.messages.some(
+    (raw) => (JSON.parse(raw) as Record<string, unknown>).answer !== undefined,
+  )
+  assert.equal(answered, false)
+})
+
+test('numwant NaN falls back to the default instead of stalling', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start({ numwant: Number.NaN })
+  const conn = await firstConnection(tracker)
+  const message = await conn.nextMessage((m) => m.action === 'announce')
+  assert.equal(message.numwant, 5)
+})

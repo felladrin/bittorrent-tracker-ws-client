@@ -64,7 +64,7 @@ Peers emitted in `peer` events have `id`, `connected`, `destroyed`, `signal()`, 
 
 ## Behavior notes
 
-- One WebSocket per announce URL is shared by every client using it, with reconnect and exponential backoff (10 min to 1 h, plus jitter) handled once per URL.
+- One WebSocket per announce URL is shared by every client using it, with reconnect and exponential backoff (10 s to 1 h, plus jitter) handled once per URL.
 - The tracker's `interval` replaces the periodic announce timer after `start()`.
 - Without WebRTC the constructor throws, unless `webrtc: false` opts into offerless announces.
 - Data-channel payloads are `Uint8Array` (the old simple-peer based version delivered `Buffer`).
@@ -76,6 +76,11 @@ Peers emitted in `peer` events have `id`, `connected`, `destroyed`, `signal()`, 
 - `Client.destroy()` actually works now (the original always threw, `foreach` typo)
 - Unknown tracker actions emit a `warning` instead of tearing down the socket
 - Peer `data` events deliver `Uint8Array`, so decode text with `new TextDecoder().decode(data)`
+- `infoHash` and `peerId` are validated strictly: 40 hex chars or exactly 20 bytes, and hex input is lowercased
+- Announce URLs must be well-formed `ws://`/`wss://` strings, or the constructor throws a `TypeError` before any socket opens
+- `scrape()` throws synchronously on malformed `infoHash` hex instead of failing later
+- A listener that throws during message dispatch surfaces as a `warning`; the shared socket keeps working
+- If some offer peers fail before signaling, the announce goes out with the offers that did signal
 
 ## Development
 

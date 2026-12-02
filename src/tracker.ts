@@ -184,14 +184,20 @@ export function createTracker(
       send(params)
       return
     }
+    const wanted =
+      typeof opts.numwant === 'number' && Number.isFinite(opts.numwant)
+        ? opts.numwant
+        : DEFAULT_ANNOUNCE_PEERS
     if (hooks.rtc === undefined) {
-      // Offerless mode: announce without offers, numwant passes through.
+      // Offerless mode: announce without offers; numwant is the normalized
+      // hint, not the caller's raw value.
+      params.numwant = Math.max(0, Math.floor(wanted))
       send(params)
       return
     }
     const numwant = Math.max(
       0,
-      Math.floor(Math.min(opts.numwant ?? DEFAULT_ANNOUNCE_PEERS, MAX_OFFERS_PER_ANNOUNCE)),
+      Math.floor(Math.min(wanted, MAX_OFFERS_PER_ANNOUNCE)),
     )
     generateOffers(numwant, (offers) => {
       params.numwant = numwant
@@ -216,6 +222,18 @@ export function createTracker(
       return
     }
     send({ action: 'scrape', info_hash: hashes })
+  }
+
+  const emitPeerOrDestroy = (peer: Peer): void => {
+    try {
+      hooks.emitPeer(peer)
+    } catch (err) {
+      // A throwing peer listener must not leave an untracked, open
+      // RTCPeerConnection behind; destroy it and let the error surface as a
+      // warning through the transport's consumer isolation.
+      peer.destroy()
+      throw err
+    }
   }
 
   const handleAnnounceResponse = (data: AnnounceResponse): void => {
@@ -262,7 +280,7 @@ export function createTracker(
         if (trackerId !== undefined) params.trackerid = trackerId
         send(params)
       })
-      hooks.emitPeer(peer)
+      emitPeerOrDestroy(peer)
       peer.signal(data.offer)
     }
 
@@ -276,7 +294,7 @@ export function createTracker(
         clearTimeout(pending.timeout)
         pendingOffers.delete(binToHex(data.offer_id))
         pending.peer.id = binToHex(data.peer_id)
-        hooks.emitPeer(pending.peer)
+        emitPeerOrDestroy(pending.peer)
         pending.peer.signal(data.answer)
       }
       // Unknown offer ids are silently ignored, as in the original.

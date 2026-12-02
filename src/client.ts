@@ -94,15 +94,25 @@ function normalizeAnnounceUrls(announce: string | string[]): string[] {
     url.endsWith('/') ? url.slice(0, -1) : url,
   )
   const unique = [...new Set(stripped)]
-  // Validate before any tracker acquires a socket: a bad scheme would throw
+  // Validate before any tracker acquires a socket: a bad URL would throw
   // from the WebSocket constructor mid-construction and leak the pooled
-  // sockets of the trackers already created.
-  const invalid = unique.filter(
-    (url) => !url.startsWith('ws://') && !url.startsWith('wss://'),
-  )
+  // sockets of the trackers already created. Parse with URL so malformed
+  // ws(s) URLs ('wss://bad host', 'ws://', 'ws://h:99999') are caught too,
+  // and scheme casing ('WSS://') is accepted as WebSocket itself accepts it.
+  const invalid: string[] = []
+  for (const url of unique) {
+    let protocol: string
+    try {
+      protocol = new URL(url).protocol
+    } catch {
+      invalid.push(url)
+      continue
+    }
+    if (protocol !== 'ws:' && protocol !== 'wss:') invalid.push(url)
+  }
   if (invalid.length > 0) {
     throw new TypeError(
-      `announce URLs must use ws:// or wss://: ${invalid.join(', ')}`,
+      `announce URLs must be well-formed ws:// or wss:// URLs: ${invalid.join(', ')}`,
     )
   }
   return unique
@@ -150,18 +160,30 @@ export default class Client extends Emitter<ClientEvents> {
       defaultAnnounceOpts: () => this.#defaultAnnounceOpts(),
     }
     const timings = opts.timings ?? defaultTimings
-    this.#trackers = normalizeAnnounceUrls(opts.announce).map((url) =>
-      createTracker(
-        url,
-        {
-          ...hooks,
-          infoHashBin: bytesToBin(infoHashBin),
-          infoHashHex: this.infoHash,
-          peerIdBin: bytesToBin(peerIdBin),
-        },
-        timings,
-      ),
-    )
+    // Belt over the validation above: if constructing one tracker still
+    // throws (a URL WebSocket rejects but URL accepts), release the trackers
+    // already built so no pooled socket is orphaned.
+    const trackers: Tracker[] = []
+    try {
+      for (const url of normalizeAnnounceUrls(opts.announce)) {
+        trackers.push(
+          createTracker(
+            url,
+            {
+              ...hooks,
+              infoHashBin: bytesToBin(infoHashBin),
+              infoHashHex: this.infoHash,
+              peerIdBin: bytesToBin(peerIdBin),
+            },
+            timings,
+          ),
+        )
+      }
+    } catch (err) {
+      for (const tracker of trackers) void tracker.destroy()
+      throw err
+    }
+    this.#trackers = trackers
   }
 
   get destroyed(): boolean {

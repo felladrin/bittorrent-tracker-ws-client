@@ -52,8 +52,9 @@ export interface ClientOptions {
   announce: string | string[]     // ws:// or wss:// URLs
   getAnnounceOpts?: () => AnnounceOptions
   rtcConfig?: RTCConfiguration    // shallow-merged over the default (see Peer)
-  wrtc?: RtcApi | (() => RtcApi)  // RTCPeerConnection factory, injectable for Node
+  wrtc?: RtcBundle | (() => RtcBundle)  // { RTCPeerConnection }, injectable for Node
   webrtc?: false                  // explicit opt-in to offerless announces
+  timings?: TransportTimings      // reconnect/grace ms; first acquirer of a URL wins
 }
 
 // Client events (typed emitter):
@@ -220,9 +221,11 @@ States: `connecting` -> `open` -> (`lost` -> `backoff` -> attempt) -> `closed`.
 - Lost: schedule reconnect at `min(2^retries * 10s, 1h) + rand(0..5min)`
   (original formula), `retries++` per attempt, reset on successful connect.
   All timers `.unref()` when available (Node).
-- On successful connect: notify all consumers (`connect`), so each re-announces
-  with default opts (no `event`) — faithful to `index.js:170-176`, which
-  re-announces only after a reconnect, never on first connect.
+- On successful connect: notify all consumers (`connect`); each consumer that
+  lost a socket re-announces with default opts (no `event`) — faithful to
+  `index.js:170-176`. A loss includes a failed first connect, so a client that
+  never got a socket still recovers; a first successful connect adds no
+  re-announce on top of the queued one.
 
 ### Tracker: per (client, URL)
 
