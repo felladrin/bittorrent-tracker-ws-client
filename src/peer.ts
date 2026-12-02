@@ -1,14 +1,16 @@
-// A minimal WebRTC data-channel peer, replacing simple-peer for exactly what
-// the tracker protocol needs: a non-trickle full-SDP offer/answer exchange
-// over the platform RTCPeerConnection, plus raw data-channel messages.
-//
-// Behavior mirrors simple-peer 9.11.1 with trickle disabled and the default
-// channel config (ordered, reliable), verified against its source:
-//   - default ICE servers, shallow-merged with the caller's rtcConfig;
-//   - `a=ice-options:trickle` lines stripped from local descriptions;
-//   - the signal is emitted only once ICE gathering completes, with a 5 s cap
-//     so one stalled STUN lookup cannot wedge an announce;
-//   - data-channel payloads are binary (binaryType 'arraybuffer').
+/**
+ * A minimal WebRTC data-channel peer, replacing simple-peer for exactly what
+ * the tracker protocol needs: a non-trickle full-SDP offer/answer exchange
+ * over the platform RTCPeerConnection, plus raw data-channel messages.
+ *
+ * Behavior mirrors simple-peer 9.11.1 with trickle disabled and the default
+ * channel config (ordered, reliable), verified against its source:
+ *   - default ICE servers, shallow-merged with the caller's rtcConfig;
+ *   - `a=ice-options:trickle` lines stripped from local descriptions;
+ *   - the signal is emitted only once ICE gathering completes, with a 5 s cap
+ *     so one stalled STUN lookup cannot wedge an announce;
+ *   - data-channel payloads are binary (binaryType 'arraybuffer').
+ */
 
 import { randomIdHex, textToBytes } from './binary.ts'
 import { Emitter } from './emitter.ts'
@@ -57,8 +59,10 @@ export interface RtcApi {
   new (config?: RTCConfiguration): RtcConnectionLike
 }
 
-// A type alias (not an interface) so it satisfies the Emitter constraint via
-// its implicit index signature.
+/**
+ * A type alias (not an interface) so it satisfies the Emitter constraint via
+ * its implicit index signature.
+ */
 export type PeerEvents = {
   signal: [description: { type: string; sdp: string }]
   connect: []
@@ -76,8 +80,10 @@ export interface PeerOptions {
   iceCompleteTimeoutMs?: number | undefined
 }
 
-// simple-peer's filterTrickle (its issue #354): when trickle is disabled,
-// advertise that we will not trickle candidates.
+/**
+ * simple-peer's filterTrickle (its issue #354): when trickle is disabled,
+ * advertise that we will not trickle candidates.
+ */
 function stripTrickle(sdp: string): string {
   return sdp.replace(/a=ice-options:trickle\s\n/g, '')
 }
@@ -105,6 +111,11 @@ export class Peer extends Emitter<PeerEvents> {
   #closed = false
   connected = false
 
+  /**
+   * Matches simple-peer with trickle disabled: the initiator opens the
+   * default channel (ordered, reliable, random label) and starts the offer
+   * right away; the responder waits for the remote channel.
+   */
   constructor(options: PeerOptions) {
     super()
     this.#initiator = options.initiator
@@ -114,7 +125,6 @@ export class Peer extends Emitter<PeerEvents> {
     this.#pc.addEventListener('connectionstatechange', this.#onConnectionStateChange)
     this.#pc.addEventListener('iceconnectionstatechange', this.#onConnectionStateChange)
     if (options.initiator) {
-      // Default simple-peer channel: ordered, reliable, random label.
       this.#channel = this.#pc.createDataChannel(randomIdHex())
       this.#wireChannel(this.#channel)
       void this.#createOffer()
@@ -160,10 +170,15 @@ export class Peer extends Emitter<PeerEvents> {
     this.#channel.send(typeof data === 'string' ? textToBytes(data) : data)
   }
 
+  /**
+   * Close the channel and pc, reset `connected` (simple-peer resets
+   * _connected on destroy), then emit `close` and `end` once. Closing an
+   * already-dead channel or pc is ignored. Repeat calls are a no-op.
+   */
   destroy(): void {
     if (this.#destroyed) return
     this.#destroyed = true
-    this.connected = false // simple-peer resets _connected on destroy
+    this.connected = false
     this.#pc.removeEventListener('connectionstatechange', this.#onConnectionStateChange)
     this.#pc.removeEventListener(
       'iceconnectionstatechange',
@@ -171,20 +186,18 @@ export class Peer extends Emitter<PeerEvents> {
     )
     try {
       this.#channel?.close()
-    } catch {
-      // Closing a dead channel is fine.
-    }
+    } catch {}
     try {
       this.#pc.close()
-    } catch {
-      // Same.
-    }
+    } catch {}
     this.#emitClosed()
   }
 
+  /**
+   * simple-peer watches both states: some wrtc implementations only report
+   * failures through iceConnectionState.
+   */
   #onConnectionStateChange = (): void => {
-    // simple-peer watches both: some wrtc implementations only report
-    // failures through iceConnectionState.
     if (
       this.#pc.connectionState === 'failed' ||
       this.#pc.iceConnectionState === 'failed'
@@ -206,6 +219,12 @@ export class Peer extends Emitter<PeerEvents> {
     this.emit('end')
   }
 
+  /**
+   * Wire the data channel: payloads are binary, and a closed channel means
+   * the connection is over, so the whole peer tears down (simple-peer
+   * destroys itself on channel close) and no half-open RTCPeerConnection
+   * leaks.
+   */
   #wireChannel(channel: RtcDataChannelLike): void {
     channel.binaryType = 'arraybuffer'
     channel.onopen = () => {
@@ -221,9 +240,6 @@ export class Peer extends Emitter<PeerEvents> {
       this.#fail(new Error('Data channel error'))
     }
     channel.onclose = () => {
-      // A closed channel means the connection is over; tear the whole peer
-      // down (simple-peer destroys itself on channel close) so no
-      // half-open RTCPeerConnection leaks.
       this.destroy()
     }
   }

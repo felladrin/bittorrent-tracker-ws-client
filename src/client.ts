@@ -1,6 +1,8 @@
-// The public Client: normalizes options, fans announces out to one tracker
-// per announce URL, and re-emits tracker events. Fire-and-forget methods are
-// synchronous; destroy() is the one async operation.
+/**
+ * The public Client: normalizes options, fans announces out to one tracker
+ * per announce URL, and re-emits tracker events. Fire-and-forget methods are
+ * synchronous; destroy() is the one async operation.
+ */
 
 import { bytesToBin, bytesToHex, hexToBytes } from './binary.ts'
 import { Emitter } from './emitter.ts'
@@ -45,8 +47,8 @@ export interface ClientOptions {
   timings?: TransportTimings | undefined
 }
 
-// A type alias (not an interface) so it satisfies the Emitter constraint via
-// its implicit index signature.
+/** A type alias (not an interface) so it satisfies the Emitter constraint
+ * via its implicit index signature. */
 export type ClientEvents = {
   peer: [peer: Peer]
   update: [data: UpdateData]
@@ -73,9 +75,9 @@ function toIdHex(value: string | Uint8Array, name: string): string {
   return bytesToHex(value)
 }
 
+/** `webrtc: false` is authoritative: no offers, even where an
+ * RTCPeerConnection is available. */
 function resolveRtc(opts: ClientOptions): RtcApi | undefined {
-  // `webrtc: false` is authoritative: no offers, even where an
-  // RTCPeerConnection is available.
   if (opts.webrtc === false) return undefined
   if (opts.wrtc !== undefined) {
     const bundle =
@@ -91,15 +93,16 @@ function resolveRtc(opts: ClientOptions): RtcApi | undefined {
   )
 }
 
+/**
+ * Validate before any tracker acquires a socket, so a bad URL throws before
+ * anything is created; the constructor's catch is the backstop for URLs
+ * that URL accepts but the WebSocket constructor rejects. Parse with URL so
+ * malformed ws(s) URLs ('wss://bad host', 'ws://', 'ws://h:99999') are
+ * caught too, scheme casing ('WSS://') is accepted as WebSocket itself
+ * accepts it, and 'WSS://h' / 'wss://h/' dedupe onto one pooled socket.
+ */
 function normalizeAnnounceUrls(announce: string | string[]): string[] {
   const list = typeof announce === 'string' ? [announce] : announce
-  // Validate before any tracker acquires a socket, so a bad URL throws
-  // before anything is created; the constructor's catch is the backstop
-  // for URLs that URL accepts but the WebSocket constructor rejects.
-  // Parse with URL so malformed ws(s) URLs ('wss://bad host', 'ws://',
-  // 'ws://h:99999') are caught too, scheme casing ('WSS://') is accepted
-  // as WebSocket itself accepts it, and 'WSS://h' / 'wss://h/' dedupe onto
-  // one pooled socket.
   const invalid: string[] = []
   const urls = new Set<string>()
   for (const url of list) {
@@ -136,6 +139,12 @@ export default class Client extends Emitter<ClientEvents> {
   #destroyed = false
   #destroyPromise: Promise<void> | undefined
 
+  /**
+   * Validate ids and announce URLs, then build one tracker per URL. If
+   * constructing one tracker still throws (a URL WebSocket rejects but URL
+   * accepts), the trackers already built are released so no pooled socket is
+   * orphaned.
+   */
   constructor(opts: ClientOptions) {
     super()
     if (!opts.peerId) throw new Error('Option `peerId` is required')
@@ -167,9 +176,6 @@ export default class Client extends Emitter<ClientEvents> {
       defaultAnnounceOpts: () => this.#defaultAnnounceOpts(),
     }
     const timings = opts.timings ?? defaultTimings
-    // Belt over the validation above: if constructing one tracker still
-    // throws (a URL WebSocket rejects but URL accepts), release the trackers
-    // already built so no pooled socket is orphaned.
     const trackers: Tracker[] = []
     try {
       for (const url of normalizeAnnounceUrls(opts.announce)) {
@@ -232,11 +238,13 @@ export default class Client extends Emitter<ClientEvents> {
     for (const tracker of this.#trackers) tracker.scrape(opts)
   }
 
-  /** Replace the periodic announce interval on every tracker; 0 or any
-   * non-positive value disables it; null or omitted restores the default. */
+  /**
+   * Replace the periodic announce interval on every tracker; 0 or any
+   * non-positive value disables it; null or omitted restores the default.
+   * null keeps the original's `== null` default (30 s) for JS callers: it
+   * normalizes to undefined so the tracker's default parameter fires.
+   */
   setInterval(intervalMs?: number | null): void {
-    // null keeps the original's `== null` default (30 s) for JS callers:
-    // normalize to undefined so the tracker's default parameter fires.
     for (const tracker of this.#trackers) {
       tracker.setInterval(intervalMs ?? undefined)
     }

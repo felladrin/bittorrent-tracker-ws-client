@@ -1,9 +1,11 @@
-// Byte-level conversions for the webtorrent WS tracker wire format.
-//
-// The protocol carries raw bytes (info hashes, peer ids, offer ids) as
-// "binary strings": strings whose char codes are the raw bytes (ISO-8859-1).
-// JSON.stringify then UTF-8 encodes them. That quirk is the protocol; every
-// webtorrent implementation does the same, so we reproduce it exactly.
+/**
+ * Byte-level conversions for the webtorrent WS tracker wire format.
+ *
+ * The protocol carries raw bytes (info hashes, peer ids, offer ids) as
+ * "binary strings": strings whose char codes are the raw bytes (ISO-8859-1).
+ * JSON.stringify then UTF-8 encodes them. That quirk is the protocol; every
+ * webtorrent implementation does the same, so we reproduce it exactly.
+ */
 
 const HEX_RE = /^[\da-f]*$/i
 
@@ -27,10 +29,14 @@ export function bytesToHex(bytes: Uint8Array): string {
   return hex
 }
 
-/** Raw bytes as a binary string (each char code is one byte). */
+/**
+ * Raw bytes as a binary string (each char code is one byte).
+ *
+ * `fromCharCode` runs in chunks of 1024: it stays clear of the
+ * argument-count limit while remaining allocation-light for the 20-byte
+ * ids that dominate here.
+ */
 export function bytesToBin(bytes: Uint8Array): string {
-  // fromCharCode in chunks of 1024: stays clear of the argument-count limit
-  // while remaining allocation-light for the 20-byte ids that dominate here.
   let bin = ''
   for (let i = 0; i < bytes.length; i += 1024) {
     bin += String.fromCharCode(...bytes.subarray(i, i + 1024))

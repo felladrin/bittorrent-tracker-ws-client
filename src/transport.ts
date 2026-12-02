@@ -1,13 +1,15 @@
-// One physical WebSocket per announce URL, shared by every tracker that uses
-// it (the original's socketPool, with refcounting). The transport owns the
-// socket lifecycle and the reconnect backoff; consumers only see open/message/
-// lost/warning notifications.
-//
-// State machine: connecting -> open -> (backoff -> connecting)* and a
-// terminal released state; a dead socket notifies consumers lost before
-// backoff. A released transport never reconnects, and its pool entry is
-// removed synchronously on last release so a late close on the old socket
-// can never disturb a newer entry for the same URL.
+/**
+ * One physical WebSocket per announce URL, shared by every tracker that uses
+ * it (the original's socketPool, with refcounting). The transport owns the
+ * socket lifecycle and the reconnect backoff; consumers only see open/message/
+ * lost/warning notifications.
+ *
+ * State machine: connecting -> open -> (backoff -> connecting)* and a
+ * terminal released state; a dead socket notifies consumers lost before
+ * backoff. A released transport never reconnects, and its pool entry is
+ * removed synchronously on last release so a late close on the old socket
+ * can never disturb a newer entry for the same URL.
+ */
 
 import { bytesToText } from './binary.ts'
 
@@ -39,9 +41,9 @@ const pool = new Map<string, Transport>()
 
 type Timer = ReturnType<typeof setTimeout>
 
+/** In Node, timers must not hold the process open: the original unref'd all
+ * of them. No-op in browsers, where Timeout has no unref. */
 function unref(timer: Timer | undefined): void {
-  // In Node, timers must not hold the process open: the original unref'd all
-  // of them. No-op in browsers, where Timeout has no unref.
   ;(timer as { unref?: () => void } | undefined)?.unref?.()
 }
 
@@ -84,36 +86,44 @@ class Transport {
     return this.#closeForGood()
   }
 
+  /** Send when open; a send that races a dying socket is left to the close
+   * handler, which drives the lost -> backoff transition. */
   send(text: string): void {
     if (this.#state !== 'open' || this.#ws === undefined) return
     this.#expectResponse = true
     try {
       this.#ws.send(text)
-    } catch {
-      // The socket died between the state check and the send; the close
-      // handler will drive the lost -> backoff transition.
-    }
+    } catch {}
   }
 
+  /**
+   * Deliver to every consumer with isolation: one consumer's exception (a
+   * throwing user listener, bad scrape hex) must not starve the other
+   * consumers of this shared socket, so it is turned into that consumer's
+   * own warning. A consumer that fails while being warned is beyond
+   * helping; the socket stays healthy for the others.
+   */
   #notify(visit: (consumer: TransportConsumer) => void): void {
     for (const consumer of [...this.#consumers]) {
       try {
         visit(consumer)
       } catch (err) {
-        // One consumer's exception (a throwing user listener, bad scrape
-        // hex) must not starve the other consumers of this shared socket.
         try {
           consumer.onWarning(err instanceof Error ? err : new Error(String(err)))
-        } catch {
-          // A consumer that fails while being warned about a failure is
-          // beyond helping; the socket stays healthy for the others.
-        }
+        } catch {}
       }
     }
   }
 
+  /**
+   * Open the socket and wire its handlers. A released transport is terminal:
+   * nothing may resurrect it. A consumer may release the last consumer inside
+   * its own onLost (a peer close handler that destroys its client, or a
+   * throwing handler warned and then destroyed), so the state is re-checked
+   * before scheduling a reconnect: a released transport must not leave a
+   * zero-consumer socket outside the pool.
+   */
   #connect(): void {
-    // Terminal state: nothing may resurrect a released transport.
     if (this.#state === 'released') return
     this.#state = 'connecting'
     const ws = new WebSocket(this.url)
@@ -144,10 +154,6 @@ class Transport {
       this.#ws = undefined
       this.#state = 'backoff'
       this.#notify((consumer) => consumer.onLost())
-      // A consumer may release the last consumer inside its own onLost (a
-      // peer close handler that destroys its client, or a throwing handler
-      // warned and then destroyed); the transport is released by now and a
-      // reconnect would leave a zero-consumer socket outside the pool.
       if (this.#state === 'backoff') this.#scheduleReconnect()
     }
   }
@@ -173,6 +179,14 @@ class Transport {
     this.#connect()
   }
 
+  /**
+   * Take the transport out of the pool for good and close the socket. If a
+   * response was still expected, the tracker gets the grace period to
+   * deliver it first (original DESTROY_TIMEOUT behavior). The promise
+   * resolves on close() being called, not on the close handshake: a native
+   * close event can hang, and consumers only need the socket gone from the
+   * pool. An already-closing socket has nothing to wait for.
+   */
   #closeForGood(): Promise<void> {
     if (this.#closePromise !== undefined) return this.#closePromise
     if (pool.get(this.url) === this) pool.delete(this.url)
@@ -193,22 +207,14 @@ class Transport {
           ws.onerror = null
           try {
             ws.close()
-          } catch {
-            // Already closing or closed; nothing to wait for anyway.
-          }
+          } catch {}
         }
-        // Resolved on close() being called, not on the close handshake: a
-        // native close event can hang, and consumers only need the socket
-        // gone from the pool.
         resolve()
       }
       if (!needsGrace || ws === undefined) {
         closeNow()
         return
       }
-      // A response was still expected: give the tracker up to the grace
-      // period to deliver it before cutting the socket (original
-      // DESTROY_TIMEOUT behavior).
       let settled = false
       let graceTimer: Timer | undefined
       const finish = (): void => {

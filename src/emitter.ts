@@ -1,12 +1,14 @@
-// A minimal typed event emitter, replacing the `events` package.
-//
-// Semantics follow Node's EventEmitter where it matters to this library:
-// once() self-removes before invoking, emit() copies the listener set so a
-// listener may safely unsubscribe during dispatch, and errors thrown by a
-// listener propagate to the caller of emit. There is no special 'error'
-// channel: this library never emits 'error' on Client, it surfaces failures
-// as 'warning'. addListener/removeListener exist as Node-compatible aliases
-// because real consumers (LinkedTimer) call removeListener.
+/**
+ * A minimal typed event emitter, replacing the `events` package.
+ *
+ * Semantics follow Node's EventEmitter where it matters to this library:
+ * once() self-removes before invoking, emit() copies the listener set so a
+ * listener may safely unsubscribe during dispatch, and errors thrown by a
+ * listener propagate to the caller of emit. There is no special 'error'
+ * channel: this library never emits 'error' on Client, it surfaces failures
+ * as 'warning'. addListener/removeListener exist as Node-compatible aliases
+ * because real consumers (LinkedTimer) call removeListener.
+ */
 
 type Listener<Args extends readonly unknown[]> = (...args: Args) => void
 

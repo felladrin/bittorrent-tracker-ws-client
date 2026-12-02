@@ -1,5 +1,7 @@
-// A minimal WebSocket server standing in for a webtorrent tracker, built on
-// node:http + node:crypto only (RFC 6455 framing, text frames, close, ping).
+/**
+ * A minimal WebSocket server standing in for a webtorrent tracker, built on
+ * node:http + node:crypto only (RFC 6455 framing, text frames, close, ping).
+ */
 
 import { createServer, type Server } from 'node:http'
 import { createHash } from 'node:crypto'

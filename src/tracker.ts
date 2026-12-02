@@ -1,7 +1,9 @@
-// One tracker: the (client, announce URL) pair. Builds announce/scrape
-// messages, routes responses, keeps the periodic announce timer and the
-// offer/answer bookkeeping. The socket itself is shared and lives in
-// transport.ts.
+/**
+ * One tracker: the (client, announce URL) pair. Builds announce/scrape
+ * messages, routes responses, keeps the periodic announce timer and the
+ * offer/answer bookkeeping. The socket itself is shared and lives in
+ * transport.ts.
+ */
 
 import { binToHex, hexToBin, randomIdHex } from './binary.ts'
 import { Peer, type RtcApi } from './peer.ts'
@@ -98,6 +100,8 @@ export function createTracker(
     }
   }
 
+  /** The original turns pre-connect peer errors into client warnings and
+   * destroys the peer; after connect the consumer owns the error. */
   const createTrackedPeer = (initiator: boolean): Peer => {
     if (hooks.rtc === undefined) throw new Error('WebRTC is not available')
     const peer = new Peer({
@@ -105,8 +109,6 @@ export function createTracker(
       rtc: hooks.rtc,
       ...(hooks.rtcConfig !== undefined ? { rtcConfig: hooks.rtcConfig } : {}),
     })
-    // The original turns pre-connect peer errors into client warnings and
-    // destroys the peer; after connect the consumer owns the error.
     const onError = (err: Error): void => {
       hooks.emitWarning(new Error(`Connection error: ${err.message}`))
       peer.destroy()
@@ -119,6 +121,14 @@ export function createTracker(
     return peer
   }
 
+  /**
+   * Create `numwant` offer peers and call `done` once every one of them has
+   * signaled or failed. An offer is counted when it signals; a peer that
+   * fails before signaling settles without one, so the announce goes out
+   * with the offers that did signal instead of hanging (the original would
+   * hang here). An offer whose answer never arrives is dropped after
+   * OFFER_TIMEOUT_MS; the offer itself was already counted when it signaled.
+   */
   const generateOffers = (
     numwant: number,
     done: (offers: OutgoingOffer[]) => void,
@@ -134,8 +144,6 @@ export function createTracker(
       const peer = createTrackedPeer(true)
       let signaled = false
       const timeout = setTimeout(() => {
-        // The answer never arrived: drop the peer (original trackerTimeout).
-        // The offer itself was already counted when it signaled.
         pendingOffers.delete(offerIdHex)
         peer.destroy()
       }, OFFER_TIMEOUT_MS)
@@ -149,8 +157,6 @@ export function createTracker(
         })
         settle()
       })
-      // An offer peer that fails before signaling must not stall the announce
-      // forever (the original would hang here): settle with what we have.
       peer.once('error', () => {
         const pending = pendingOffers.get(offerIdHex)
         if (pending !== undefined) {
@@ -166,6 +172,12 @@ export function createTracker(
     if (numwant === 0) done(offers)
   }
 
+  /**
+   * Queue while the socket is still connecting, drop while it is in backoff
+   * (the original's `reconnecting` early-return). In offerless mode the
+   * announce carries no offers and `numwant` is the normalized hint, not
+   * the caller's raw value.
+   */
   const announce = (opts: AnnounceOptions): void => {
     if (destroyed) return
     if (!connected) {
@@ -189,8 +201,6 @@ export function createTracker(
         ? opts.numwant
         : DEFAULT_ANNOUNCE_PEERS
     if (hooks.rtc === undefined) {
-      // Offerless mode: announce without offers; numwant is the normalized
-      // hint, not the caller's raw value.
       params.numwant = Math.max(0, Math.floor(wanted))
       send(params)
       return
@@ -206,10 +216,11 @@ export function createTracker(
     })
   }
 
+  /** Hashes are validated and encoded before any queueing, so a bad hex
+   * throws to the caller synchronously instead of poisoning the
+   * connect-time queue. */
   const scrape = (opts: ScrapeOptions): void => {
     if (destroyed) return
-    // Validate and encode before any queueing so a bad hex throws to the
-    // caller synchronously instead of poisoning the connect-time queue.
     const hashes =
       Array.isArray(opts.infoHash) && opts.infoHash.length > 0
         ? opts.infoHash.map((hex) => hexToBin(hex))
@@ -224,23 +235,31 @@ export function createTracker(
     send({ action: 'scrape', info_hash: hashes })
   }
 
+  /** A throwing peer listener must not leave an untracked, open
+   * RTCPeerConnection behind: destroy the peer, then let the error surface
+   * as a warning through the transport's consumer isolation. */
   const emitPeerOrDestroy = (peer: Peer): void => {
     try {
       hooks.emitPeer(peer)
     } catch (err) {
-      // A throwing peer listener must not leave an untracked, open
-      // RTCPeerConnection behind; destroy it and let the error surface as a
-      // warning through the transport's consumer isolation.
       peer.destroy()
       throw err
     }
   }
 
+  /**
+   * Shared sockets carry other torrents' messages; only scrape responses
+   * are unfiltered (they have no top-level info_hash). Truthiness checks
+   * here are deliberate, matching the original's handling of empty and null
+   * fields (index.js:197-213): a null or empty offer/answer/peer_id is
+   * skipped silently, not signaled. A consumer that destroys the peer inside
+   * the `peer` listener gets the silent no-op simple-peer's same-tick
+   * `destroying` window gave. The original crashed on an answer without
+   * offer_id (bin2hex of undefined); here requiring it just ignores the
+   * malformed message, and unknown offer ids are silently ignored, as in
+   * the original.
+   */
   const handleAnnounceResponse = (data: AnnounceResponse): void => {
-    // Shared sockets carry other torrents' messages; only scrape responses
-    // are unfiltered (they have no top-level info_hash). Truthiness checks
-    // below are deliberate, matching the original's handling of empty and
-    // null fields (index.js:197-213).
     if (data.info_hash !== hooks.infoHashBin) return
     if (data.peer_id && data.peer_id === hooks.peerIdBin) return
 
@@ -262,10 +281,8 @@ export function createTracker(
       hooks.emitUpdate(toUpdateData(data, url, hooks.infoHashHex))
     }
 
-    // Truthiness as in the original (index.js:222, index.js:240): a null or
-    // empty offer/answer/peer_id is skipped silently, not signaled.
     if (data.offer && data.peer_id) {
-      if (hooks.rtc === undefined) return // offerless mode drops offers
+      if (hooks.rtc === undefined) return
       const remotePeerIdBin = data.peer_id
       const offerIdBin = data.offer_id
       const peer = createTrackedPeer(false)
@@ -283,13 +300,9 @@ export function createTracker(
         send(params)
       })
       emitPeerOrDestroy(peer)
-      // A consumer that destroys the peer inside the `peer` listener gets
-      // the silent no-op simple-peer's same-tick `destroying` window gave.
       if (!peer.destroyed) peer.signal(data.offer)
     }
 
-    // The original crashed on an answer without offer_id (bin2hex of
-    // undefined); requiring it here just ignores the malformed message.
     if (data.answer && data.peer_id && data.offer_id) {
       const pending = pendingOffers.get(binToHex(data.offer_id))
       if (pending !== undefined) {
@@ -299,7 +312,6 @@ export function createTracker(
         emitPeerOrDestroy(pending.peer)
         if (!pending.peer.destroyed) pending.peer.signal(data.answer)
       }
-      // Unknown offer ids are silently ignored, as in the original.
     }
   }
 
@@ -319,6 +331,9 @@ export function createTracker(
     }
   }
 
+  /** An unknown action warns instead of tearing the socket down: the
+   * original tore the tracker down and reconnected here, but a malformed
+   * message must not kill a socket shared by other trackers. */
   const handleMessage = (text: string): void => {
     const message = decodeMessage(text)
     if (message === undefined) {
@@ -330,8 +345,6 @@ export function createTracker(
     } else if (isScrapeResponse(message)) {
       handleScrapeResponse(message)
     } else {
-      // The original tore the tracker down and reconnected here; a malformed
-      // message must not kill a socket shared by other trackers.
       hooks.emitWarning(
         new Error(`invalid action in WS response: ${String(message.action)}`),
       )
@@ -353,12 +366,12 @@ export function createTracker(
         if (destroyed) return
         handleMessage(text)
       },
+      /** The original's destroy-on-close side effects: stop the periodic
+       * announce and drop unanswered offers. The tracker id survives. */
       onLost() {
         connected = false
         lost = true
         queue = []
-        // The original's destroy-on-close side effects: stop the periodic
-        // announce and drop unanswered offers. The tracker id survives.
         if (intervalTimer !== undefined) {
           clearInterval(intervalTimer)
           intervalTimer = undefined
@@ -376,8 +389,8 @@ export function createTracker(
     }
   }
 
-  // Acquired last: attach may invoke onOpen synchronously when the pooled
-  // socket is already open, and onOpen must see fully initialized state.
+  /** Acquired last: attach may invoke onOpen synchronously when the pooled
+   * socket is already open, and onOpen must see fully initialized state. */
   const transport: TransportHandle = acquire(url, createConsumer(), timings)
 
   return {

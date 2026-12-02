@@ -54,6 +54,8 @@ test('removeAllListeners clears one event or all', () => {
   assert.equal(emitter.listenerCount('pong'), 0)
 })
 
+/** A listener unsubscribed during emit is still invoked (Node semantics);
+ * afterwards only the removing listener remains. */
 test('a listener unsubscribed during emit is still invoked (Node semantics)', () => {
   const emitter = new Emitter<Events>()
   let secondCalled = false
@@ -66,6 +68,5 @@ test('a listener unsubscribed during emit is still invoked (Node semantics)', ()
   emitter.on('pong', second)
   emitter.emit('pong')
   assert.equal(secondCalled, true)
-  // Only the (still-registered) removing listener remains.
   assert.equal(emitter.listenerCount('pong'), 1)
 })
