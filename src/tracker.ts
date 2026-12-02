@@ -262,7 +262,9 @@ export function createTracker(
       hooks.emitUpdate(toUpdateData(data, url, hooks.infoHashHex))
     }
 
-    if (data.offer !== undefined && data.peer_id !== undefined) {
+    // Truthiness as in the original (index.js:222, index.js:240): a null or
+    // empty offer/answer/peer_id is skipped silently, not signaled.
+    if (data.offer && data.peer_id) {
       if (hooks.rtc === undefined) return // offerless mode drops offers
       const remotePeerIdBin = data.peer_id
       const offerIdBin = data.offer_id
@@ -281,21 +283,21 @@ export function createTracker(
         send(params)
       })
       emitPeerOrDestroy(peer)
-      peer.signal(data.offer)
+      // A consumer that destroys the peer inside the `peer` listener gets
+      // the silent no-op simple-peer's same-tick `destroying` window gave.
+      if (!peer.destroyed) peer.signal(data.offer)
     }
 
-    if (
-      data.answer !== undefined &&
-      data.peer_id !== undefined &&
-      data.offer_id !== undefined
-    ) {
+    // The original crashed on an answer without offer_id (bin2hex of
+    // undefined); requiring it here just ignores the malformed message.
+    if (data.answer && data.peer_id && data.offer_id) {
       const pending = pendingOffers.get(binToHex(data.offer_id))
       if (pending !== undefined) {
         clearTimeout(pending.timeout)
         pendingOffers.delete(binToHex(data.offer_id))
         pending.peer.id = binToHex(data.peer_id)
         emitPeerOrDestroy(pending.peer)
-        pending.peer.signal(data.answer)
+        if (!pending.peer.destroyed) pending.peer.signal(data.answer)
       }
       // Unknown offer ids are silently ignored, as in the original.
     }

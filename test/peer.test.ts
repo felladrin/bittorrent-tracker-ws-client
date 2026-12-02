@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { Peer } from '../src/peer.ts'
+import { Peer, defaultRtcConfig } from '../src/peer.ts'
 import { bytesToText } from '../src/binary.ts'
 import { FakeRtc, tick } from './support/fake-wrtc.ts'
 
@@ -44,7 +44,7 @@ test('default config carries the simple-peer STUN servers', async () => {
   const pc = FakeRtc.instances.at(-1)
   assert.ok(pc)
   const servers = pc.config?.iceServers
-  assert.ok(Array.isArray(servers) && servers.length === 1)
+  assert.deepEqual(servers, defaultRtcConfig.iceServers)
   peer.destroy()
 })
 
@@ -115,8 +115,11 @@ test('a closed data channel tears the whole peer down', async () => {
   const events: string[] = []
   peer.on('close', () => events.push('close'))
   peer.on('end', () => events.push('end'))
+  pc.channel?.open()
+  assert.equal(peer.connected, true)
   pc.channel?.close()
   assert.equal(peer.destroyed, true)
+  assert.equal(peer.connected, false)
   assert.deepEqual(events, ['close', 'end'])
 })
 

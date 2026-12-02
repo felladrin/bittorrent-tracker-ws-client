@@ -23,7 +23,7 @@ test('type guards discriminate on action', () => {
   assert.equal(isScrapeResponse({ action: 'bogus' }), false)
 })
 
-test('toUpdateData strips binary fields and adds hex info hash', () => {
+test('toUpdateData passes the response through and adds hex info hash', () => {
   const data = toUpdateData(
     {
       action: 'announce',
@@ -41,8 +41,9 @@ test('toUpdateData strips binary fields and adds hex info hash', () => {
   assert.equal(data.interval, 30)
   assert.equal(data.announce, 'wss://t.example')
   assert.equal(data.infoHash, 'ab'.repeat(20))
-  assert.equal('info_hash' in data, false)
-  assert.equal('peer_id' in data, false)
-  assert.equal('offer' in data, false)
-  assert.equal('offer_id' in data, false)
+  // Faithful to the original: the raw fields stay on the payload.
+  assert.equal(data.info_hash, '\ufffd')
+  assert.equal(data.peer_id, '\ufffd')
+  assert.deepEqual(data.offer, { type: 'offer', sdp: 'x' })
+  assert.equal(data.offer_id, '\ufffd')
 })

@@ -163,6 +163,7 @@ export class Peer extends Emitter<PeerEvents> {
   destroy(): void {
     if (this.#destroyed) return
     this.#destroyed = true
+    this.connected = false // simple-peer resets _connected on destroy
     this.#pc.removeEventListener('connectionstatechange', this.#onConnectionStateChange)
     this.#pc.removeEventListener(
       'iceconnectionstatechange',

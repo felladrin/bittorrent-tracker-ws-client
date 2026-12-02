@@ -93,8 +93,9 @@ export interface UnknownResponse {
 
 export type IncomingMessage = AnnounceResponse | ScrapeResponse | UnknownResponse
 
-/** `update` event payload: the announce response minus its binary-string
- * fields, plus the announce URL and the info hash as hex. */
+/** `update` event payload: the announce response as received (the original
+ * passed the whole message through, binary-string fields included), plus
+ * the announce URL and the info hash as hex. */
 export interface UpdateData {
   announce: string
   infoHash: string
@@ -103,6 +104,11 @@ export interface UpdateData {
   interval?: number
   'min interval'?: number
   'tracker id'?: string
+  info_hash?: string
+  peer_id?: string
+  offer?: RtcSessionDescription
+  answer?: RtcSessionDescription
+  offer_id?: string
   [key: string]: unknown
 }
 
@@ -134,18 +140,13 @@ export function isScrapeResponse(message: IncomingMessage): message is ScrapeRes
   return message.action === 'scrape'
 }
 
-const binaryFields = new Set(['info_hash', 'peer_id', 'offer', 'answer', 'offer_id'])
-
-/** Strips the binary-string fields from an announce response and adds the
- * hex info hash and announce URL, forming the `update` payload. */
+/** Forms the `update` payload: faithful to `index.js:214-219`, the whole
+ * announce response passes through (binary-string fields included) with the
+ * hex info hash and announce URL added. */
 export function toUpdateData(
   response: AnnounceResponse,
   announceUrl: string,
   infoHashHex: string,
 ): UpdateData {
-  const data: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(response)) {
-    if (!binaryFields.has(key)) data[key] = value
-  }
-  return { ...data, announce: announceUrl, infoHash: infoHashHex } as UpdateData
+  return { ...response, announce: announceUrl, infoHash: infoHashHex }
 }

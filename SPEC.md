@@ -127,6 +127,21 @@ export interface Peer {
 - `numwant` is floored and clamped to `>= 0` on started and periodic
   announces (non-finite values fall back to the default); `stopped` and
   `completed` pass the caller's value through, as in the original.
+- A socket `error` only warns; the lost transition and reconnect happen on
+  the following `close` (which spec-compliant WebSockets always fire), so
+  one failure produces one reconnect instead of the original's two racing
+  ones (`index.js:273-278`).
+- The caller's announce options object is never mutated; the original wrote
+  `numwant`/`uploaded`/`event` onto it and deleted `event` afterwards.
+- An answer without `offer_id` is ignored; the original crashed
+  (`bin2hex(undefined)` inside the socket handler, `index.js:241`).
+- A peer `error` event with no listener is dropped; simple-peer extends
+  `EventEmitter`, where an unhandled `error` throws.
+- ICE completion waits on `iceGatheringState === 'complete'` with the 5 s
+  cap starting at `setLocalDescription`; simple-peer also completes on the
+  null end-of-candidates candidate and starts its cap at the first
+  candidate. Ours can never hang and is never earlier; on a platform that
+  never reports gathering complete the signal is delayed to the cap.
 
 ## Wire protocol (webtorrent WS tracker)
 
@@ -220,8 +235,13 @@ States: `connecting` -> `open` -> (`lost` -> `backoff` -> attempt) -> `closed`.
   response was expected (set on any `send`, cleared on any inbound frame),
   wait up to 1 s for traffic before closing (original `DESTROY_TIMEOUT`),
   else close immediately. A released transport never reconnects.
-- Socket `error` while consumers > 0: warn every consumer, then treat as lost.
-  Socket `close` while consumers > 0: treat as lost, silently.
+- Socket `error` while consumers > 0: warn every consumer; the lost
+  transition happens on the `close` that a spec-compliant WebSocket always
+  fires after an error (the original reconnected on the error itself,
+  `index.js:273-278`). Socket `close` while consumers > 0: treat as lost,
+  silently. A close whose last consumer releases inside its own `onLost`
+  must not arm a reconnect: the transport is released, and a released
+  transport never reconnects.
 - Lost: schedule reconnect at `min(2^retries * 10s, 1h) + rand(0..5min)`
   (original formula), `retries++` per attempt, reset on successful connect.
   All timers `.unref()` when available (Node).
@@ -264,8 +284,9 @@ Matches what simple-peer 9.11.1 does with `trickle: false` and no
   emit `signal` with the answer. `signal()` also accepts a JSON string
   (simple-peer compatibility).
 - Data: `binaryType = 'arraybuffer'`; inbound frames delivered as
-  `Uint8Array`; `send(string)` UTF-8 encodes (simple-peer sends bytes for
-  strings too).
+  `Uint8Array`; `send(string)` UTF-8 encodes into a binary frame.
+  simple-peer sends strings as text frames instead; interop is unaffected
+  because both sides accept either frame type on receive.
 - Failure: `connectionState === 'failed'` or channel error -> `error` event +
   destroy. The tracker wires pre-connect peer errors to a client `warning`
   (`index.js:336-348`).

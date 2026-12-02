@@ -112,6 +112,8 @@ class Transport {
   }
 
   #connect(): void {
+    // Terminal state: nothing may resurrect a released transport.
+    if (this.#state === 'released') return
     this.#state = 'connecting'
     const ws = new WebSocket(this.url)
     ws.binaryType = 'arraybuffer'
@@ -141,7 +143,11 @@ class Transport {
       this.#ws = undefined
       this.#state = 'backoff'
       this.#notify((consumer) => consumer.onLost())
-      this.#scheduleReconnect()
+      // A consumer may release the last consumer inside its own onLost (a
+      // peer close handler that destroys its client, or a throwing handler
+      // warned and then destroyed); the transport is released by now and a
+      // reconnect would leave a zero-consumer socket outside the pool.
+      if (this.#state === 'backoff') this.#scheduleReconnect()
     }
   }
 

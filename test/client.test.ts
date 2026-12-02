@@ -6,7 +6,7 @@ import type { ClientOptions } from '../src/client.ts'
 import type { Peer } from '../src/peer.ts'
 import type { ScrapeData, UpdateData } from '../src/protocol.ts'
 import { hexToBin } from '../src/binary.ts'
-import { hasPooledSocket } from '../src/transport.ts'
+import { hasPooledSocket, acquire, type TransportHandle } from '../src/transport.ts'
 import {
   startFakeTracker,
   type FakeConnection,
@@ -270,10 +270,14 @@ test('destroy resolves, is idempotent, and marks the client', async (t) => {
   const { tracker, client } = await setup(t)
   client.start()
   await firstConnection(tracker)
+  const poolKey = tracker.url.replace(/\/$/, '')
   assert.equal(client.destroyed, false)
-  await client.destroy()
+  const first = client.destroy()
+  const second = client.destroy()
+  assert.equal(first, second, 'repeat destroy must return the same promise')
+  await first
   assert.equal(client.destroyed, true)
-  await client.destroy()
+  assert.equal(hasPooledSocket(poolKey), false)
 })
 
 test('incoming offer produces a peer and an answer announce', async (t) => {
@@ -809,4 +813,67 @@ test('numwant NaN falls back to the default instead of stalling', async (t) => {
   const conn = await firstConnection(tracker)
   const message = await conn.nextMessage((m) => m.action === 'announce')
   assert.equal(message.numwant, 5)
+})
+
+test('a consumer releasing inside its own onLost leaves no zombie reconnect', async (t) => {
+  // The transport must not arm a reconnect when the lost notify itself
+  // released the last consumer: that socket would live outside the pool
+  // and reconnect forever with nobody listening.
+  const tracker = await startFakeTracker()
+  const poolKey = tracker.url.replace(/\/$/, '')
+  let release: (() => Promise<void>) | undefined
+  const handle: TransportHandle = acquire(
+    tracker.url,
+    {
+      onOpen() {},
+      onMessage() {},
+      onLost() {
+        release?.()
+      },
+      onWarning() {},
+    },
+    FAST_TIMINGS,
+  )
+  release = handle.release
+  t.after(async () => {
+    await handle.release()
+    await tracker.close()
+  })
+  const conn = await firstConnection(tracker)
+  conn.close()
+  await delay(200) // many times the 20 ms backoff
+  assert.equal(tracker.connections.length, 1)
+  assert.equal(hasPooledSocket(poolKey), false)
+})
+
+test('a consumer destroying the peer in the peer listener stays silent', async (t) => {
+  // LinkedTimer's pattern: duplicate peer id -> peer.destroy() inside the
+  // listener. The tracker must then skip signaling, not throw into a
+  // warning (simple-peer's same-tick destroying window was silent too).
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  client.on('peer', (peer) => {
+    peer.destroy()
+  })
+  let warnings = 0
+  client.on('warning', () => {
+    warnings += 1
+  })
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      peer_id: hexToBin(FOREIGN_ID),
+      offer: { type: 'offer', sdp: 'v=0 fake offer' },
+      offer_id: hexToBin('ff'.repeat(20)),
+    }),
+  )
+  await delay(50)
+  assert.equal(warnings, 0)
+  const answered = conn.messages.some(
+    (raw) => (JSON.parse(raw) as Record<string, unknown>).answer !== undefined,
+  )
+  assert.equal(answered, false)
 })
