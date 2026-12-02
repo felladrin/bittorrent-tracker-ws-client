@@ -1,6 +1,8 @@
-// The webtorrent WebSocket tracker protocol: message shapes as discriminated
-// unions, plus the JSON decode step. Binary fields are binary strings (see
-// binary.ts); that encoding is part of the wire format, not an accident.
+/**
+ * The webtorrent WebSocket tracker protocol: message shapes as discriminated
+ * unions, plus the JSON decode step. Binary fields are binary strings (see
+ * binary.ts); that encoding is part of the wire format, not an accident.
+ */
 
 export interface RtcOfferDescription {
   type: 'offer'
