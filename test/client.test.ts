@@ -95,6 +95,7 @@ test('start announces with wire encodings and five offers', async (t) => {
   assert.ok(!offers[0]?.offer.sdp.includes('a=ice-options:trickle'))
 })
 
+/** The 0.05 s interval must produce a follow-up announce echoing trackerid. */
 test('update event, trackerid echo, interval-driven announce', async (t) => {
   const { tracker, client } = await setup(t)
   client.start()
@@ -116,7 +117,6 @@ test('update event, trackerid echo, interval-driven announce', async (t) => {
   assert.equal(update.incomplete, 1)
   assert.equal(update.infoHash, INFO_HASH)
   assert.equal(update['tracker id'], 'tid-1')
-  // The 0.05 s interval must produce a follow-up announce echoing trackerid.
   const echoed = await conn.nextMessage((m) => m.trackerid === 'tid-1')
   assert.equal(echoed.event, undefined)
 })
@@ -406,9 +406,9 @@ test('required options throw the original error messages', () => {
   )
 })
 
+/** The upgrade is refused before the client ever opened a socket: the
+ * successful reconnect must still announce, with no event. */
 test('a refused first connect recovers with a default announce', async (t) => {
-  // The upgrade is refused before the client ever opened a socket: the
-  // successful reconnect must still announce, with no event.
   const tracker = await startFakeTracker()
   tracker.refuseUpgrades(1)
   const client = new Client({
@@ -453,6 +453,11 @@ test('announces during backoff are dropped; reconnect re-announces once', async 
   assert.equal(announces.length, 1)
 })
 
+/**
+ * A client joining while the pooled socket is in backoff must reconnect
+ * immediately, and client1's reconnect announce arrives on the fresh
+ * socket, event-less.
+ */
 test('a client joining during backoff reconnects immediately', async (t) => {
   const tracker = await startFakeTracker()
   const slow = {
@@ -492,7 +497,6 @@ test('a client joining during backoff reconnects immediately', async (t) => {
     Date.now() - joinedAt < 1000,
     'joining during backoff must not wait for the backoff timer',
   )
-  // client1's reconnect announce arrives on the fresh socket, event-less.
   const message = await second.nextMessage((m) => m.action === 'announce')
   assert.equal(message.event, undefined)
 })
@@ -555,6 +559,8 @@ test('a peer failing before connect surfaces as a client warning', async (t) => 
   assert.equal(answered, false)
 })
 
+/** A throwing listener becomes a warning, and the shared socket stays
+ * usable for everything after the exception. */
 test('a throwing listener becomes a warning and keeps the socket', async (t) => {
   const { tracker, client } = await setup(t)
   client.start()
@@ -572,7 +578,6 @@ test('a throwing listener becomes a warning and keeps the socket', async (t) => 
     }),
   )
   assert.match((await warningPromise).message, /listener exploded/)
-  // The shared socket stays usable for everything after the exception.
   const scrapePromise = new Promise<ScrapeData>((resolve) =>
     client.once('scrape', resolve),
   )
@@ -667,6 +672,8 @@ test('offerless mode drops incoming offers', async (t) => {
   assert.equal(peers, 0)
 })
 
+/** nextMessage rescans recorded frames, so "after stop()" must be measured
+ * by frame position, not by predicate match alone. */
 test('stop announces but keeps the periodic timer running', async (t) => {
   const { tracker, client } = await setup(t)
   client.start()
@@ -683,8 +690,6 @@ test('stop announces but keeps the periodic timer running', async (t) => {
   await onceUpdate(client)
   client.stop()
   await conn.nextMessage((m) => m.event === 'stopped')
-  // nextMessage rescans recorded frames, so "after stop()" must be measured
-  // by frame position, not by predicate match alone.
   const seen = conn.messages.length
   for (let i = 0; conn.messages.length === seen && i < 300; i++) await delay(10)
   const fresh = conn.messages
@@ -1042,14 +1047,19 @@ test('destroy grace ends early when the tracker answers', async (t) => {
   )
 })
 
+/**
+ * Each bad URL alone with the valid one: no entry may mask another, and the
+ * valid URL must never stay pooled after the constructor throws. A URL that
+ * URL accepts but the WebSocket constructor rejects (a fragment) must also
+ * release the earlier tracker through the construction fallback. Scheme
+ * casing is accepted, as WebSocket itself accepts it.
+ */
 test('malformed and non-ws announce URLs throw before pooling any socket', async (t) => {
   const tracker = await startFakeTracker()
   const valid = tracker.url.replace(/\/$/, '')
   t.after(async () => {
     await tracker.close()
   })
-  // Each bad URL alone with the valid one: no entry may mask another, and
-  // the valid URL must never stay pooled after the constructor throws.
   for (const bad of [
     'udp://tracker.example',
     'wss://bad host',
@@ -1075,8 +1085,6 @@ test('malformed and non-ws announce URLs throw before pooling any socket', async
     )
   }
   assert.equal(tracker.connections.length, 0)
-  // A URL that URL accepts but the WebSocket constructor rejects (a
-  // fragment): the construction fallback must release the earlier tracker.
   assert.throws(
     () =>
       new Client({
@@ -1088,7 +1096,6 @@ test('malformed and non-ws announce URLs throw before pooling any socket', async
       }),
   )
   assert.equal(hasPooledSocket(valid), false)
-  // Scheme casing is accepted, as WebSocket itself accepts it.
   const client = new Client({
     infoHash: INFO_HASH,
     peerId: PEER_ID,
@@ -1101,6 +1108,9 @@ test('malformed and non-ws announce URLs throw before pooling any socket', async
   })
 })
 
+/** Min interval (0.05 s) drives the periodic announce; interval: 0 must not
+ * disable it, matching the original's `||` fallback. A null failure reason
+ * neither warns nor short-circuits. */
 test('interval falls back to min interval; null failure reason is ignored', async (t) => {
   const { tracker, client } = await setup(t)
   client.start()
@@ -1122,8 +1132,6 @@ test('interval falls back to min interval; null failure reason is ignored', asyn
     }),
   )
   assert.equal((await updatePromise).complete, 2)
-  // min interval (0.05 s) drives the periodic announce; interval: 0 must
-  // not disable it, matching the original's `||` fallback.
   const followUp = await conn.nextMessage(
     (m) => m.action === 'announce' && m.event === undefined,
   )
@@ -1131,13 +1139,13 @@ test('interval falls back to min interval; null failure reason is ignored', asyn
   assert.equal(warnings, 0, 'a null failure reason neither warns nor short-circuits')
 })
 
+/** A second client keeps the shared socket open past client.destroy(), so
+ * only the tracker's own destroyed guard can stop the late answer. */
 test('no answer goes out after the client is destroyed', async (t) => {
   const { tracker, client } = await setup(t)
   client.start()
   const conn = await firstConnection(tracker)
   await conn.nextMessage((m) => m.action === 'announce')
-  // A second client keeps the shared socket open past client.destroy(), so
-  // only the tracker's own destroyed guard can stop the late answer.
   const other = new Client({
     infoHash: OTHER_HASH,
     peerId: PEER_ID,
@@ -1208,6 +1216,7 @@ test('one client throwing does not starve the other client on the shared socket'
   assert.equal((await scrapePromise).complete, 7)
 })
 
+/** The peer was destroyed, not leaked: its RTCPeerConnection is closed. */
 test('a throwing peer listener destroys the peer instead of leaking it', async (t) => {
   const { tracker, client } = await setup(t)
   client.start()
@@ -1227,7 +1236,6 @@ test('a throwing peer listener destroys the peer instead of leaking it', async (
     }),
   )
   assert.match((await warningPromise).message, /peer listener exploded/)
-  // The peer was destroyed, not leaked: its RTCPeerConnection is closed.
   assert.equal(FakeRtc.instances.at(-1)?.connectionState, 'closed')
   await delay(50)
   const answered = conn.messages.some(
@@ -1244,11 +1252,11 @@ test('numwant NaN falls back to the default instead of stalling', async (t) => {
   assert.equal(message.numwant, 5)
 })
 
+/** Frozen: the original wrote event='started' onto the caller's object in
+ * start() and deleted it in update(); under strict ESM any such write here
+ * throws inside the client instead of passing silently. */
 test('the caller announce options object is never mutated', async (t) => {
   const { tracker, client } = await setup(t)
-  // Frozen: the original wrote event='started' onto the caller's object in
-  // start() and deleted it in update(); under strict ESM any such write
-  // here throws inside the client instead of passing silently.
   const opts = Object.freeze({ uploaded: 7, downloaded: 3, numwant: 1 })
   client.start(opts)
   const conn = await firstConnection(tracker)
@@ -1290,10 +1298,10 @@ test('setInterval(0) disables the timer and null restores the 30 s default', asy
   await conn.nextMessage((m) => m.action === 'announce' && m.event === undefined)
 })
 
+/** The transport must not arm a reconnect when the lost notify itself
+ * released the last consumer: that socket would live outside the pool and
+ * reconnect forever with nobody listening. */
 test('a consumer releasing inside its own onLost leaves no zombie reconnect', async (t) => {
-  // The transport must not arm a reconnect when the lost notify itself
-  // released the last consumer: that socket would live outside the pool
-  // and reconnect forever with nobody listening.
   const tracker = await startFakeTracker()
   const poolKey = tracker.url.replace(/\/$/, '')
   let release: (() => Promise<void>) | undefined
@@ -1321,10 +1329,10 @@ test('a consumer releasing inside its own onLost leaves no zombie reconnect', as
   assert.equal(hasPooledSocket(poolKey), false)
 })
 
+/** LinkedTimer's pattern: duplicate peer id => peer.destroy() inside the
+ * listener. The tracker must then skip signaling, not throw into a warning
+ * (simple-peer's same-tick destroying window was silent too). */
 test('a consumer destroying the peer in the peer listener stays silent', async (t) => {
-  // LinkedTimer's pattern: duplicate peer id -> peer.destroy() inside the
-  // listener. The tracker must then skip signaling, not throw into a
-  // warning (simple-peer's same-tick destroying window was silent too).
   const { tracker, client } = await setup(t)
   client.start()
   const conn = await firstConnection(tracker)

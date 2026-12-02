@@ -1,8 +1,10 @@
-// One live smoke test against a real public tracker. It skips only when the
-// socket cannot connect or the tracker stays silent for 20 s, so the suite
-// stays green offline while still checking a decoded real-tracker response.
-// Any tracker-level warning (failure reason, malformed response) is a
-// protocol bug and must fail.
+/**
+ * One live smoke test against a real public tracker. It skips only when the
+ * socket cannot connect or the tracker stays silent for 20 s, so the suite
+ * stays green offline while still checking a decoded real-tracker response.
+ * Any tracker-level warning (failure reason, malformed response) is a
+ * protocol bug and must fail.
+ */
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

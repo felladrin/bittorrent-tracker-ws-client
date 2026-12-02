@@ -37,14 +37,14 @@ test('rtcConfig shallow-merges over the default ICE servers', async () => {
   peer.destroy()
 })
 
+/** The expected STUN list is hardcoded, not compared against the module's
+ * own constant: a wrong default must fail here. */
 test('default config carries the simple-peer STUN servers', async () => {
   FakeRtc.instances.length = 0
   const peer = new Peer({ initiator: true, rtc: FakeRtc })
   await tick(5)
   const pc = FakeRtc.instances.at(-1)
   assert.ok(pc)
-  // Hardcoded, not compared against the module's own constant: a wrong
-  // default must fail here.
   assert.deepEqual(pc.config?.iceServers, [
     {
       urls: ['stun:stun.l.google.com:19302', 'stun:global.stun.twilio.com:3478'],
@@ -53,6 +53,8 @@ test('default config carries the simple-peer STUN servers', async () => {
   peer.destroy()
 })
 
+/** Two peers connect and exchange data; send(string) UTF-8 encodes into a
+ * binary frame. */
 test('two peers connect and exchange data', async () => {
   FakeRtc.instances.length = 0
   const initiator = new Peer({ initiator: true, rtc: FakeRtc })
@@ -78,7 +80,6 @@ test('two peers connect and exchange data', async () => {
   )
   initiator.send('hello')
   assert.deepEqual(bytesToText(await dataPromise), 'hello')
-  // send(string) UTF-8 encodes into a binary frame.
   const unicode = new Promise<Uint8Array>((resolve) =>
     receiver.once('data', resolve),
   )
@@ -182,8 +183,8 @@ test('signal accepts a JSON string', async () => {
   peer.destroy()
 })
 
+/** Unlike Node's EventEmitter, an unhandled 'error' here is dropped. */
 test('a failing peer with no error listener does not throw', async () => {
-  // Unlike Node's EventEmitter, an unhandled 'error' here is dropped.
   FakeRtc.instances.length = 0
   const peer = new Peer({ initiator: true, rtc: FakeRtc })
   const pc = FakeRtc.instances.at(-1)

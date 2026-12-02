@@ -1,6 +1,10 @@
-// A scripted stand-in for RTCPeerConnection implementing the structural
-// RtcConnectionLike surface, with loopback data channels so two Peers can be
-// connected end to end without real WebRTC.
+/**
+ * A scripted stand-in for RTCPeerConnection implementing the structural
+ * RtcConnectionLike surface, with loopback data channels so two Peers can be
+ * connected end to end without real WebRTC. The static members are the test
+ * controls (autoIceComplete, failSetRemote, instances) and the instance
+ * methods completeIce, fail, failIce and link drive the scenarios.
+ */
 
 import type {
   RtcApi,
@@ -121,8 +125,6 @@ export class FakeRtc implements RtcConnectionLike {
   close(): void {
     this.connectionState = 'closed'
   }
-
-  // Test controls
 
   completeIce(): void {
     if (this.iceGatheringState === 'complete') return
