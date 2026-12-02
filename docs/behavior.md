@@ -2,7 +2,7 @@
 
 ## Socket pooling
 
-One WebSocket per announce URL is shared by every client using it. Reconnect and exponential backoff (10 s to 1 h, plus jitter) are handled once per URL, not once per client. A client that joins a pooled socket while it is still connecting gets its announces queued and sent on open. An announce attempted while the socket is down and waiting out its backoff is dropped, as in the original.
+One WebSocket per announce URL is shared by every client using it. Reconnect and exponential backoff (10 s to 1 h, plus jitter) are handled once per URL, not once per client. A client that joins a pooled socket while it is still connecting gets its announces queued and sent on open. An announce attempted while the socket is down and waiting out its backoff is dropped.
 
 ## Announce timers
 
@@ -16,7 +16,7 @@ One WebSocket per announce URL is shared by every client using it. Reconnect and
 
 - `webrtc: false` never sends offers, even in a browser. Without it, the constructor throws where no `RTCPeerConnection` exists.
 - A `wrtc` bundle (or a factory returning one) overrides the global `RTCPeerConnection`.
-- Data-channel payloads are `Uint8Array` (the old simple-peer based version delivered `Buffer`).
+- Data-channel payloads are `Uint8Array`.
 - If some offer peers fail before signaling, the announce goes out with the offers that did signal, instead of hanging.
 - An unanswered outgoing offer is dropped after 50 s (configurable with `offerTimeoutMs`).
 
@@ -26,7 +26,7 @@ The client never emits `error`. Problems surface as `warning` events: tracker fa
 
 ## Wire protocol
 
-All messages are JSON text frames. Binary fields are "binary strings": 20-byte values encoded as strings whose char codes are the raw bytes (same as the original's `uint8-util.hex2bin`), which `JSON.stringify` then UTF-8 encodes. This quirk is the protocol; reproduce it exactly.
+All messages are JSON text frames. Binary fields are "binary strings": 20-byte values encoded as strings whose char codes are the raw bytes, which `JSON.stringify` then UTF-8 encodes. This quirk is the protocol; reproduce it exactly.
 
 Client -> tracker announce:
 
