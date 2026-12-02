@@ -339,6 +339,7 @@ Matches what simple-peer 9.11.1 does with `trickle: false` and no
   `engines: node >= 22.18.0`.
 - MIT license file with attribution to Feross Aboukhadijeh and WebTorrent, LLC
   (protocol/code lineage) and Victor Nogueira.
-- README: what it is, why (zero deps), install from git, API docs, browser +
-  Node examples, migration notes from the JS original, protocol notes.
+- README: short (what it is, features, install, usage, API, license); the rest
+  lives in `docs/` (behavior notes, migration from the JS original,
+  development). SPEC.md stays the full design reference.
 - CI: GitHub Actions running `tsc --noEmit`, build, `node --test`.
