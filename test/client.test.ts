@@ -878,6 +878,131 @@ test('announce goes out with the offers that signaled when some offer peers fail
   )
 })
 
+test('a socket error warns without reconnecting; the close that follows reconnects once', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  const warnings: string[] = []
+  client.on('warning', (err) => warnings.push(err.message))
+  conn.destroySocket()
+  await firstConnection(tracker, 2)
+  assert.ok(
+    warnings.some((message) => /WebSocket error/.test(message)),
+    'the bare socket error surfaces as a warning',
+  )
+  await delay(200)
+  assert.equal(tracker.connections.length, 2, 'one reconnect, not one per event')
+})
+
+test('Uint8Array ids normalize to lowercase hex and encode on the wire', async (t) => {
+  const tracker = await startFakeTracker()
+  const client = new Client({
+    infoHash: new Uint8Array(20).fill(0xab),
+    peerId: new Uint8Array(20).fill(0xcd),
+    announce: tracker.url,
+    webrtc: false,
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await client.destroy()
+    await tracker.close()
+  })
+  assert.equal(client.infoHash, INFO_HASH)
+  assert.equal(client.peerId, PEER_ID)
+  client.start()
+  const conn = await firstConnection(tracker)
+  const message = await conn.nextMessage((m) => m.action === 'announce')
+  assert.equal(message.info_hash, hexToBin(INFO_HASH))
+  assert.equal(message.peer_id, hexToBin(PEER_ID))
+})
+
+test('a client that joins a still-connecting socket gets its announce sent', async (t) => {
+  const tracker = await startFakeTracker()
+  const first = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    webrtc: false,
+    timings: FAST_TIMINGS,
+  })
+  const second = new Client({
+    infoHash: OTHER_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    webrtc: false,
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await first.destroy()
+    await second.destroy()
+    await tracker.close()
+  })
+  first.start()
+  second.start() // joins while the pooled socket is still connecting
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.info_hash === hexToBin(INFO_HASH))
+  await conn.nextMessage((m) => m.info_hash === hexToBin(OTHER_HASH))
+  assert.equal(tracker.connections.length, 1, 'both announces share one socket')
+})
+
+test('an announce response without complete emits no update', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  let updates = 0
+  client.on('update', () => {
+    updates += 1
+  })
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      interval: 5,
+    }),
+  )
+  await delay(50)
+  assert.equal(updates, 0, 'update is emitted only when complete is present')
+})
+
+test('transport loss destroys the pending unanswered offers', async (t) => {
+  const tracker = await startFakeTracker()
+  const before = FakeRtc.instances.length
+  FakeRtc.autoIceComplete = false
+  const client = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    wrtc: { RTCPeerConnection: FakeRtc },
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    FakeRtc.autoIceComplete = true
+    await client.destroy()
+    await tracker.close()
+  })
+  client.start()
+  for (let i = 0; FakeRtc.instances.length < before + 5 && i < 300; i++) {
+    await delay(10)
+  }
+  const offerRtc = FakeRtc.instances.slice(before, before + 5)
+  assert.equal(offerRtc.length, 5)
+  const conn = await firstConnection(tracker)
+  conn.close()
+  for (
+    let i = 0;
+    offerRtc.some((rtc) => rtc.connectionState !== 'closed') && i < 300;
+    i++
+  ) {
+    await delay(10)
+  }
+  assert.ok(
+    offerRtc.every((rtc) => rtc.connectionState === 'closed'),
+    'unanswered offers are destroyed when the transport is lost',
+  )
+})
+
 test('destroy waits out the grace period when no response arrived', async (t) => {
   const { tracker, client } = await setup(t) // destroyGraceMs: 20
   client.start()
@@ -982,6 +1107,10 @@ test('interval falls back to min interval; null failure reason is ignored', asyn
   const conn = await firstConnection(tracker)
   await conn.nextMessage((m) => m.action === 'announce')
   const updatePromise = onceUpdate(client)
+  let warnings = 0
+  client.on('warning', () => {
+    warnings += 1
+  })
   conn.sendText(
     JSON.stringify({
       action: 'announce',
@@ -999,6 +1128,7 @@ test('interval falls back to min interval; null failure reason is ignored', asyn
     (m) => m.action === 'announce' && m.event === undefined,
   )
   assert.equal(followUp.numwant, 5)
+  assert.equal(warnings, 0, 'a null failure reason neither warns nor short-circuits')
 })
 
 test('no answer goes out after the client is destroyed', async (t) => {

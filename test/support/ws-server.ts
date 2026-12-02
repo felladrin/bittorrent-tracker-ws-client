@@ -18,6 +18,8 @@ export interface FakeConnection {
   sendText(text: string): void
   /** Server-initiated close (drives the client's reconnect path). */
   close(): void
+  /** Abrupt TCP reset, no close frame: the client sees an error, then a close. */
+  destroySocket(): void
   readonly closed: boolean
 }
 
@@ -106,6 +108,12 @@ class Connection implements FakeConnection {
   close(): void {
     if (this.closed) return
     this.socket.write(encodeFrame(0x8, Buffer.alloc(0)))
+    this.socket.destroy()
+    this.closed = true
+  }
+
+  destroySocket(): void {
+    if (this.closed) return
     this.socket.destroy()
     this.closed = true
   }

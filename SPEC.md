@@ -262,6 +262,8 @@ state `released`. A dead socket notifies consumers `onLost` before entering
   `backoff`: dropped (original `reconnecting` early-return, `index.js:52`).
 - On transport lost: clear the periodic timer and destroy pending offer peers
   (original `destroy()` side effects on socket loss); `trackerid` survives.
+- Offer timeout: an unanswered outgoing offer is destroyed after 50 s
+  (original `OFFER_TIMEOUT`).
 - Periodic announce timer: default 30 s armed by `start()`; replaced by
   tracker-provided `interval`; `setInterval(0)` disables it.
   `Client.setInterval(null)` or omitted restores the 30 s default (original
@@ -294,11 +296,11 @@ Matches what simple-peer 9.11.1 does with `trickle: false` and no
   `Uint8Array`; `send(string)` UTF-8 encodes into a binary frame.
   simple-peer sends strings as text frames instead; interop is unaffected
   because both sides accept either frame type on receive.
-- Failure: `connectionState === 'failed'` or channel error -> `error` event +
+- Failure: `connectionState === 'failed'`, `iceConnectionState === 'failed'`
+  (some implementations only report failure through the ICE state), or a
+  channel error -> `error` event +
   destroy. The tracker wires pre-connect peer errors to a client `warning`
   (`index.js:336-348`).
-- Offer timeout: an unanswered outgoing offer is destroyed after 50 s
-  (original `OFFER_TIMEOUT`).
 - `destroy()`: close channel + pc, emit `close` and `end`, idempotent.
 - `wrtc` may be an object or a factory function (original `index.js:376`);
   typed structurally (`RtcApi`), not `object`.
@@ -315,7 +317,9 @@ Matches what simple-peer 9.11.1 does with `trickle: false` and no
   flows, queue-while-connecting and drop-while-backoff, interval handling,
   trackerid echo, scrape fan-out and empty-scrape warning, reconnect +
   backoff (short injected timings), re-announce without `event` after
-  reconnect, pooling refcount (destroy one of many; join during backoff),
+  reconnect, socket-error warning with a single reconnect on the following
+  close, pooling refcount (destroy one of many; join while connecting; join
+  during backoff), raw-byte ids, missing-`complete` responses ignored,
   destroy grace, unknown-action warning, self/non-matching filtering.
 - WebRTC paths tested with a scripted fake `wrtc` (offer/answer exchange,
   ICE-complete cap, channel config defaults, failure -> warning, partial
