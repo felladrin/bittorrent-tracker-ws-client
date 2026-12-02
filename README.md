@@ -41,6 +41,8 @@ client.on('peer', (peer) => {
 client.start()
 ```
 
+That example runs as-is in a browser. On Node the constructor throws without `webrtc: false` or a `wrtc` bundle, shown below.
+
 `infoHash` and `peerId` also accept 20-byte `Uint8Array` values.
 
 On Node there is no `RTCPeerConnection`, so pass `webrtc: false` to announce without WebRTC offers (useful for announce/scrape tooling), or inject a `wrtc` bundle:
