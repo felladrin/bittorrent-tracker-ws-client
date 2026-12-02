@@ -136,6 +136,23 @@ test('a closed data channel tears the whole peer down', async () => {
   assert.deepEqual(events, ['close', 'end'])
 })
 
+/** The channel's own onerror is a distinct failure path from the pc state
+ * changes: it must surface as an error and destroy the peer too. The timeout
+ * makes the test fail, not hang, if the wiring is ever removed and the error
+ * event never fires. */
+test('a data channel error surfaces as error and destroys the peer', { timeout: 2000 }, async () => {
+  FakeRtc.instances.length = 0
+  const peer = new Peer({ initiator: true, rtc: FakeRtc })
+  const pc = FakeRtc.instances.at(-1)
+  assert.ok(pc)
+  const errorPromise = new Promise<Error>((resolve) =>
+    peer.once('error', resolve),
+  )
+  pc.channel?.onerror?.(new Error('channel boom'))
+  assert.match((await errorPromise).message, /Data channel error/)
+  assert.equal(peer.destroyed, true)
+})
+
 test('signal still arrives when ICE gathering never completes', async () => {
   FakeRtc.autoIceComplete = false
   try {
