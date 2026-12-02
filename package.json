@@ -34,7 +34,7 @@
   },
   "files": [
     "dist",
-    "LICENSE.txt"
+    "license.txt"
   ],
   "engines": {
     "node": ">=22.18.0"
