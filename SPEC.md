@@ -121,8 +121,12 @@ export interface Peer {
 - When some offer peers fail before signaling, the announce goes out with the
   offers that did signal (partial). The original would never send it.
 - A listener that throws during message dispatch surfaces as a `warning` on
-  that client; the shared socket and the other consumers are unaffected.
-- `numwant` is floored and clamped to `>= 0`.
+  that client; the shared socket and the other consumers are unaffected. A
+  `peer` listener that throws destroys that peer first, so no open
+  RTCPeerConnection is left untracked.
+- `numwant` is floored and clamped to `>= 0` on started and periodic
+  announces (non-finite values fall back to the default); `stopped` and
+  `completed` pass the caller's value through, as in the original.
 
 ## Wire protocol (webtorrent WS tracker)
 

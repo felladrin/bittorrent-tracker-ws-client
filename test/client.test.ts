@@ -620,19 +620,46 @@ test('malformed and non-ws announce URLs throw before pooling any socket', async
   t.after(async () => {
     await tracker.close()
   })
+  // Each bad URL alone with the valid one: no entry may mask another, and
+  // the valid URL must never stay pooled after the constructor throws.
+  for (const bad of [
+    'udp://tracker.example',
+    'wss://bad host',
+    'ws://',
+    'ws://h:99999',
+  ]) {
+    assert.throws(
+      () =>
+        new Client({
+          infoHash: INFO_HASH,
+          peerId: PEER_ID,
+          announce: [tracker.url, bad],
+          webrtc: false,
+          timings: FAST_TIMINGS,
+        }),
+      TypeError,
+      `expected a TypeError for ${bad}`,
+    )
+    assert.equal(
+      hasPooledSocket(valid),
+      false,
+      `${bad} must not leave the valid URL pooled`,
+    )
+  }
+  assert.equal(tracker.connections.length, 0)
+  // A URL that URL accepts but the WebSocket constructor rejects (a
+  // fragment): the construction fallback must release the earlier tracker.
   assert.throws(
     () =>
       new Client({
         infoHash: INFO_HASH,
         peerId: PEER_ID,
-        announce: [tracker.url, 'udp://tracker.example', 'wss://bad host'],
+        announce: [tracker.url, 'ws://h/#x'],
         webrtc: false,
         timings: FAST_TIMINGS,
       }),
-    TypeError,
   )
   assert.equal(hasPooledSocket(valid), false)
-  assert.equal(tracker.connections.length, 0)
   // Scheme casing is accepted, as WebSocket itself accepts it.
   const client = new Client({
     infoHash: INFO_HASH,
@@ -676,6 +703,18 @@ test('no answer goes out after the client is destroyed', async (t) => {
   client.start()
   const conn = await firstConnection(tracker)
   await conn.nextMessage((m) => m.action === 'announce')
+  // A second client keeps the shared socket open past client.destroy(), so
+  // only the tracker's own destroyed guard can stop the late answer.
+  const other = new Client({
+    infoHash: OTHER_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    webrtc: false,
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await other.destroy()
+  })
   FakeRtc.autoIceComplete = false
   try {
     conn.sendText(
@@ -691,6 +730,7 @@ test('no answer goes out after the client is destroyed', async (t) => {
     const pc = FakeRtc.instances.at(-1)
     assert.ok(pc)
     await client.destroy()
+    assert.equal(conn.closed, false)
     pc.completeIce() // the answer would signal now, if the tracker still accepted sends
     await delay(50)
     const answered = conn.messages.some(
@@ -754,6 +794,8 @@ test('a throwing peer listener destroys the peer instead of leaking it', async (
     }),
   )
   assert.match((await warningPromise).message, /peer listener exploded/)
+  // The peer was destroyed, not leaked: its RTCPeerConnection is closed.
+  assert.equal(FakeRtc.instances.at(-1)?.connectionState, 'closed')
   await delay(50)
   const answered = conn.messages.some(
     (raw) => (JSON.parse(raw) as Record<string, unknown>).answer !== undefined,

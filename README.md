@@ -79,7 +79,7 @@ Peers emitted in `peer` events have `id`, `connected`, `destroyed`, `signal()`, 
 - `infoHash` and `peerId` are validated strictly: 40 hex chars or exactly 20 bytes, and hex input is lowercased
 - Announce URLs must be well-formed `ws://`/`wss://` strings, or the constructor throws a `TypeError` before any socket opens
 - `scrape()` throws synchronously on malformed `infoHash` hex instead of failing later
-- A listener that throws during message dispatch surfaces as a `warning`; the shared socket keeps working
+- A listener that throws during message dispatch surfaces as a `warning`; the shared socket keeps working, and a `peer` listener that throws destroys that peer
 - If some offer peers fail before signaling, the announce goes out with the offers that did signal
 
 ## Development

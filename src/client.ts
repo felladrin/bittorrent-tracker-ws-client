@@ -90,32 +90,35 @@ function resolveRtc(opts: ClientOptions): RtcApi | undefined {
 
 function normalizeAnnounceUrls(announce: string | string[]): string[] {
   const list = typeof announce === 'string' ? [announce] : announce
-  const stripped = list.map((url) =>
-    url.endsWith('/') ? url.slice(0, -1) : url,
-  )
-  const unique = [...new Set(stripped)]
   // Validate before any tracker acquires a socket: a bad URL would throw
   // from the WebSocket constructor mid-construction and leak the pooled
   // sockets of the trackers already created. Parse with URL so malformed
   // ws(s) URLs ('wss://bad host', 'ws://', 'ws://h:99999') are caught too,
-  // and scheme casing ('WSS://') is accepted as WebSocket itself accepts it.
+  // scheme casing ('WSS://') is accepted as WebSocket itself accepts it,
+  // and 'WSS://h' / 'wss://h/' dedupe onto one pooled socket.
   const invalid: string[] = []
-  for (const url of unique) {
-    let protocol: string
+  const urls = new Set<string>()
+  for (const url of list) {
+    let href: string
     try {
-      protocol = new URL(url).protocol
+      const parsed = new URL(url)
+      if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+        invalid.push(url)
+        continue
+      }
+      href = parsed.href
     } catch {
       invalid.push(url)
       continue
     }
-    if (protocol !== 'ws:' && protocol !== 'wss:') invalid.push(url)
+    urls.add(href.endsWith('/') ? href.slice(0, -1) : href)
   }
   if (invalid.length > 0) {
     throw new TypeError(
       `announce URLs must be well-formed ws:// or wss:// URLs: ${invalid.join(', ')}`,
     )
   }
-  return unique
+  return [...urls]
 }
 
 export default class Client extends Emitter<ClientEvents> {
