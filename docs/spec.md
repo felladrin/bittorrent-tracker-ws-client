@@ -202,8 +202,8 @@ Matches what simple-peer 9.11.1 does with `trickle: false` and no
   `engines: node >= 22.18.0`.
 - MIT license file with attribution to Feross Aboukhadijeh and WebTorrent, LLC
   (protocol/code lineage) and Victor Nogueira.
-- README: short (what it is, features, install, usage, API, license); the rest
-  lives in `docs/`: `api.md` (type reference), `behavior.md` (runtime
+- README: short (what it is, features, install, usage, links to the docs); the
+  rest lives in `docs/`: `api.md` (type reference), `behavior.md` (runtime
   behavior), `migration.md` (full change list vs the original),
   `development.md` (build and tests), and `spec.md` (this design record).
 - CI: GitHub Actions running `tsc --noEmit`, build, `node --test`.
