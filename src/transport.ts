@@ -27,6 +27,22 @@ export const defaultTimings: TransportTimings = {
   destroyGraceMs: 1_000,
 }
 
+/**
+ * Exponential backoff with jitter: min(2^retries * min, max) plus a random
+ * offset in [0, variance). Extracted as a pure function so the schedule and
+ * the production defaults are testable without waiting on real timers.
+ */
+export function computeReconnectDelay(
+  retries: number,
+  timings: TransportTimings,
+): number {
+  const base = Math.min(
+    2 ** retries * timings.reconnectMinMs,
+    timings.reconnectMaxMs,
+  )
+  return Math.floor(Math.random() * timings.reconnectVarianceMs) + base
+}
+
 export interface TransportConsumer {
   /** The socket is open; first open or a reconnect. */
   onOpen(): void
@@ -159,10 +175,7 @@ class Transport {
   }
 
   #scheduleReconnect(): void {
-    const { reconnectMinMs, reconnectMaxMs, reconnectVarianceMs } = this.timings
-    const delay =
-      Math.floor(Math.random() * reconnectVarianceMs) +
-      Math.min(2 ** this.#retries * reconnectMinMs, reconnectMaxMs)
+    const delay = computeReconnectDelay(this.#retries, this.timings)
     this.#reconnectTimer = setTimeout(() => {
       this.#reconnectTimer = undefined
       this.#retries += 1
