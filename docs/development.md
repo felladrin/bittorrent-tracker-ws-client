@@ -17,4 +17,4 @@ Tests run on `node --test` with native TypeScript execution and `node:assert/str
 
 For a real-browser interop check, serve `examples/browser.html` over `https:` or `localhost` and open it in two tabs; a fake `wrtc` cannot prove real WebRTC interop.
 
-The design record (constraints, wire protocol, architecture) lives in [spec.md](spec.md).
+The wire protocol reference lives in [behavior.md](behavior.md#wire-protocol).
