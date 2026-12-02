@@ -68,7 +68,7 @@ Peers emitted in `peer` events have `id`, `connected`, `destroyed`, `signal()`, 
 - [Behavior notes](docs/behavior.md): socket pooling, announce timers, WebRTC rules
 - [Migration](docs/migration.md): differences from the JavaScript original
 - [Development](docs/development.md): build, tests, browser interop check
-- [SPEC.md](SPEC.md): the full design and protocol reference
+- [SPEC.md](docs/SPEC.md): the full design and protocol reference
 
 ## License
 
