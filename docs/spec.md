@@ -50,7 +50,7 @@ Client -> tracker announce:
   "offers": [{ "offer": { "type": "offer", "sdp": "..." }, "offer_id": "<bin>" }] }
 ```
 
-- Caller options (`uploaded`, `downloaded`, `left`, ...) pass through verbatim.
+- Caller options (`uploaded`, `downloaded`, `left`, ...) pass through as provided.
 - Defaults: `numwant` 50, `uploaded` 0, `downloaded` 0; `getAnnounceOpts()`
   result overrides caller options (`index.js:476-483`).
 - `numwant` is capped at 5 when offers are attached (original behavior).

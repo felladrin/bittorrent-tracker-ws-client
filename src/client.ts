@@ -31,7 +31,8 @@ export interface ClientOptions {
   peerId: string | Uint8Array
   /** ws:// or wss:// URLs; trailing slashes are stripped, duplicates dropped. */
   announce: string | string[]
-  /** Merged over every announce's options, overriding caller values. */
+  /** Merged over every announce's options, overriding caller values and the
+   * client's own defaults (`numwant`, `uploaded`, `downloaded`). */
   getAnnounceOpts?: (() => AnnounceOptions) | undefined
   rtcConfig?: RTCConfiguration | undefined
   /** Injectable RTCPeerConnection bundle (Node) or factory returning one. */
