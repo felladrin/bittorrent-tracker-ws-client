@@ -228,10 +228,11 @@ export default class Client extends Emitter<ClientEvents> {
     for (const tracker of this.#trackers) tracker.scrape(opts)
   }
 
-  /** Replace the periodic announce interval on every tracker; 0 disables. */
-  setInterval(intervalMs?: number): void {
-    // A JS caller passing null gets the original's `== null` default (30 s),
-    // not a disabled timer: normalize to undefined before the default param.
+  /** Replace the periodic announce interval on every tracker; 0 or any
+   * non-positive value disables it; null or omitted restores the default. */
+  setInterval(intervalMs?: number | null): void {
+    // null keeps the original's `== null` default (30 s) for JS callers:
+    // normalize to undefined so the tracker's default parameter fires.
     for (const tracker of this.#trackers) {
       tracker.setInterval(intervalMs ?? undefined)
     }

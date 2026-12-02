@@ -42,7 +42,7 @@ export default class Client {
   complete(opts?: AnnounceOptions): void
   update(opts?: AnnounceOptions): void
   scrape(opts?: ScrapeOptions): void
-  setInterval(intervalMs?: number): void
+  setInterval(intervalMs?: number | null): void
   destroy(): Promise<void>
 }
 
@@ -224,8 +224,9 @@ a consumer refcount (replaces the original `socketPool`, and fixes its bug
 where a tracker joining a still-connecting socket never got a `connect`
 listener and stayed `reconnecting` forever, `index.js:152-156`).
 
-States: `connecting` -> `open` -> (`lost` -> `backoff` -> attempt)*; terminal
-state `released`.
+States: `connecting` -> `open` -> (`backoff` -> `connecting`)*; terminal
+state `released`. A dead socket notifies consumers `onLost` before entering
+`backoff`.
 
 - `acquire(url)`: existing transport: `consumers++`; if it is in `backoff`,
   trigger an immediate connect attempt (the original let a new tracker connect

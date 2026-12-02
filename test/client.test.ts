@@ -671,10 +671,114 @@ test('stop announces but keeps the periodic timer running', async (t) => {
   await onceUpdate(client)
   client.stop()
   await conn.nextMessage((m) => m.event === 'stopped')
-  const periodic = await conn.nextMessage(
-    (m) => m.action === 'announce' && m.event === undefined,
+  // nextMessage rescans recorded frames, so "after stop()" must be measured
+  // by frame position, not by predicate match alone.
+  const seen = conn.messages.length
+  for (let i = 0; conn.messages.length === seen && i < 300; i++) await delay(10)
+  const fresh = conn.messages
+    .slice(seen)
+    .map((raw) => JSON.parse(raw) as Record<string, unknown>)
+  assert.ok(
+    fresh.some((m) => m.action === 'announce' && m.event === undefined),
+    'the periodic announce survives stop()',
   )
-  assert.equal(periodic.numwant, 5)
+})
+
+test('warning message warns and still processes the response', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  const warningPromise = onceWarning(client)
+  const updatePromise = onceUpdate(client)
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      'warning message': 'rate limited',
+      complete: 6,
+    }),
+  )
+  assert.equal((await warningPromise).message, 'rate limited')
+  assert.equal((await updatePromise).complete, 6)
+})
+
+test('scrape works in offerless mode', async (t) => {
+  const tracker = await startFakeTracker()
+  const client = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    webrtc: false,
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await client.destroy()
+    await tracker.close()
+  })
+  client.scrape()
+  const conn = await firstConnection(tracker)
+  const request = await conn.nextMessage((m) => m.action === 'scrape')
+  assert.equal(request.info_hash, hexToBin(INFO_HASH))
+})
+
+test('numwant is floored, clamped to >= 0, and null falls back to the default', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.event === 'started')
+  client.update({ numwant: -1 })
+  assert.equal((await conn.nextMessage((m) => m.numwant === 0)).numwant, 0)
+  client.update({ numwant: 1.9 })
+  assert.equal((await conn.nextMessage((m) => m.numwant === 1)).numwant, 1)
+  const seen = conn.messages.length
+  client.update({ numwant: null as unknown as number })
+  for (let i = 0; conn.messages.length === seen && i < 300; i++) await delay(10)
+  const fresh = conn.messages
+    .slice(seen)
+    .map((raw) => JSON.parse(raw) as Record<string, unknown>)
+  assert.equal(
+    fresh.find((m) => m.action === 'announce')?.numwant,
+    5,
+    'null numwant falls back to the default, capped to the offer count',
+  )
+})
+
+test('left is not defaulted on announces', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  const message = await conn.nextMessage((m) => m.action === 'announce')
+  assert.equal('left' in message, false)
+})
+
+test('stopped announces pass numwant through unclamped', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.event === 'started')
+  client.stop({ numwant: 99 })
+  const stopped = await conn.nextMessage((m) => m.event === 'stopped')
+  assert.equal(stopped.numwant, 99)
+})
+
+test('wrtc accepts a factory returning the bundle', async (t) => {
+  const tracker = await startFakeTracker()
+  const client = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    wrtc: () => ({ RTCPeerConnection: FakeRtc }),
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await client.destroy()
+    await tracker.close()
+  })
+  client.start()
+  const conn = await firstConnection(tracker)
+  const message = await conn.nextMessage((m) => m.offers !== undefined)
+  assert.equal((message.offers as unknown[]).length, 5)
 })
 
 test('destroy waits out the grace period when no response arrived', async (t) => {
@@ -915,17 +1019,15 @@ test('numwant NaN falls back to the default instead of stalling', async (t) => {
 
 test('the caller announce options object is never mutated', async (t) => {
   const { tracker, client } = await setup(t)
-  // Frozen: a mutating implementation throws in strict mode instead of
-  // passing silently.
+  // Frozen: the original wrote event='started' onto the caller's object in
+  // start() and deleted it in update(); under strict ESM any such write
+  // here throws inside the client instead of passing silently.
   const opts = Object.freeze({ uploaded: 7, downloaded: 3, numwant: 1 })
   client.start(opts)
   const conn = await firstConnection(tracker)
   const message = await conn.nextMessage((m) => m.action === 'announce')
   assert.equal(message.uploaded, 7)
   assert.equal(message.event, 'started')
-  // Assert right after start: the original wrote event='started' onto the
-  // object here, and update() deleted it again, so only this position tells
-  // the two implementations apart.
   assert.deepEqual(opts, { uploaded: 7, downloaded: 3, numwant: 1 })
   client.update(opts)
   assert.deepEqual(opts, { uploaded: 7, downloaded: 3, numwant: 1 })
@@ -948,14 +1050,15 @@ test('setInterval(0) disables the timer and null restores the 30 s default', asy
   client.start()
   const conn = await firstConnection(tracker)
   await conn.nextMessage((m) => m.event === 'started')
+  const baseline = conn.messages.length
   client.setInterval(0)
   t.mock.timers.tick(60_000)
   await delay(30)
-  const count = conn.messages.length
-  client.setInterval(null as unknown as undefined)
+  assert.equal(conn.messages.length, baseline, 'a disabled timer fires nothing')
+  client.setInterval(null)
   t.mock.timers.tick(29_999)
   await delay(30)
-  assert.equal(conn.messages.length, count, 'nothing fires before 30 s')
+  assert.equal(conn.messages.length, baseline, 'nothing fires before 30 s')
   t.mock.timers.tick(1)
   await conn.nextMessage((m) => m.action === 'announce' && m.event === undefined)
 })

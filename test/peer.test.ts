@@ -72,11 +72,18 @@ test('two peers connect and exchange data', async () => {
   await Promise.all([connectedInitiator, connectedReceiver])
   assert.equal(initiator.connected, true)
   assert.equal(receiver.connected, true)
+  assert.equal(pcInitiator.channel?.binaryType, 'arraybuffer')
   const dataPromise = new Promise<Uint8Array>((resolve) =>
     receiver.once('data', resolve),
   )
   initiator.send('hello')
   assert.deepEqual(bytesToText(await dataPromise), 'hello')
+  // send(string) UTF-8 encodes into a binary frame.
+  const unicode = new Promise<Uint8Array>((resolve) =>
+    receiver.once('data', resolve),
+  )
+  initiator.send('ação ✓')
+  assert.equal(bytesToText(await unicode), 'ação ✓')
   const back = new Promise<Uint8Array>((resolve) =>
     initiator.once('data', resolve),
   )
@@ -162,6 +169,27 @@ test('signaling after destroy throws', async () => {
   const peer = new Peer({ initiator: false, rtc: FakeRtc })
   peer.destroy()
   assert.throws(() => peer.signal({ type: 'offer', sdp: 'x' }), /cannot signal/)
+})
+
+test('signal accepts a JSON string', async () => {
+  FakeRtc.instances.length = 0
+  const peer = new Peer({ initiator: false, rtc: FakeRtc })
+  const pc = FakeRtc.instances.at(-1)
+  assert.ok(pc)
+  peer.signal(JSON.stringify({ type: 'offer', sdp: 'v=0 fake offer' }))
+  await tick(10)
+  assert.equal(pc.remoteDescription?.type, 'offer')
+  peer.destroy()
+})
+
+test('a failing peer with no error listener does not throw', async () => {
+  // Unlike Node's EventEmitter, an unhandled 'error' here is dropped.
+  FakeRtc.instances.length = 0
+  const peer = new Peer({ initiator: true, rtc: FakeRtc })
+  const pc = FakeRtc.instances.at(-1)
+  assert.ok(pc)
+  pc.fail()
+  assert.equal(peer.destroyed, true)
 })
 
 test('invalid signal data fails the peer', async () => {

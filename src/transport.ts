@@ -3,10 +3,11 @@
 // socket lifecycle and the reconnect backoff; consumers only see open/message/
 // lost/warning notifications.
 //
-// State machine: connecting -> open -> (lost -> backoff -> connecting)* and a
-// terminal released state. A released transport never reconnects, and its
-// pool entry is removed synchronously on last release so a late close on the
-// old socket can never disturb a newer entry for the same URL.
+// State machine: connecting -> open -> (backoff -> connecting)* and a
+// terminal released state; a dead socket notifies consumers lost before
+// backoff. A released transport never reconnects, and its pool entry is
+// removed synchronously on last release so a late close on the old socket
+// can never disturb a newer entry for the same URL.
 
 import { bytesToText } from './binary.ts'
 
