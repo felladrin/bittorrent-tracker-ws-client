@@ -20,7 +20,7 @@ The old runtime dependencies are gone:
 - `webrtc: false` never sends offers, even where an `RTCPeerConnection` is available (offerless mode: announces carry no offers, incoming offers are dropped). When one is unavailable and the flag is absent, the constructor throws instead; the original crashed inside simple-peer. An offerless client that never answers incoming offers is a bad swarm citizen, hence opt-in. `scrape()` works in offerless mode.
 - Peer `data` events deliver `Uint8Array` (simple-peer delivered `Buffer`), so decode text with `new TextDecoder().decode(data)`.
 - `stop()` keeps the periodic announce timer running, exactly like the original (`index.js:405-409`); call `destroy()` to end announces.
-- Announce params pass through caller options verbatim; `left` is not defaulted (trackers read `left: 0` as "seeder").
+- Unknown caller options pass through to the wire verbatim; `left` is not defaulted (trackers read `left: 0` as "seeder"). Known fields are not: the client fills `numwant`/`uploaded`/`downloaded` defaults and the tracker always sets `action`, `info_hash`, `peer_id` and `trackerid`.
 - `infoHash` and `peerId` are validated strictly: 40 hex chars or exactly 20 bytes, else the constructor throws; hex input is lowercased for storage. The original accepted any string and used it as-is.
 - Announce URLs must be well-formed `ws://`/`wss://` strings, or the constructor throws a `TypeError` before any tracker acquires a socket. The original accepted `Buffer` URLs and let the WebSocket constructor fail later, mid-construction.
 - `scrape()` validates and encodes its `infoHash` hex synchronously, so bad hex throws to the caller instead of surfacing from the connect-time queue.

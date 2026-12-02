@@ -1,6 +1,6 @@
 # API
 
-The full type surface of the client and its peers. The README shows usage; this is the reference.
+The client and peer API as TypeScript declarations. The README shows usage; this is the reference. The complete list of exported types is in `src/index.ts`.
 
 ```ts
 export default class Client {
@@ -36,7 +36,7 @@ export interface ClientOptions {
 //   'warning' (err: Error)       non-fatal (failure reason, bad JSON, ...)
 // The original never emitted 'error' on Client; neither do we.
 
-export interface Peer {
+export class Peer {
   id: string | undefined                // remote peer id, hex; set by the tracker
   connected: boolean                    // reset by destroy()
   readonly destroyed: boolean

@@ -12,7 +12,7 @@ Talks to any webtorrent-compatible WebSocket tracker and connects with webtorren
 - Fully typed client, peers, events and announce options
 - One pooled WebSocket per tracker URL, shared across clients, with reconnect and exponential backoff
 - WebRTC data-channel peers over the platform `RTCPeerConnection`, or an injectable `wrtc` bundle
-- Strict input validation; problems surface as `warning` events, never as unhandled `error` events
+- Strict input validation throws at the call; runtime and protocol problems surface as `warning` events, never as unhandled `error` events
 
 ## Install
 
@@ -58,16 +58,16 @@ client.on('scrape', (data) => console.log(data.infoHash, data.complete))
 - `client.start(opts?)`, `stop(opts?)`, `complete(opts?)`, `update(opts?)`: announce with the matching event (`update` sends none)
 - `scrape(opts?)`: ask for swarm stats, results arrive as `scrape` events
 - `setInterval(ms?)`: replace the periodic announce interval, `0` disables it, `null`/omitted restores the 30 s default
-- `destroy()`: releases every tracker and pooled socket, returns a promise
+- `destroy()`: releases every tracker and pooled socket this client held, returns a promise; peers already emitted are yours to destroy
 - Events: `peer`, `update`, `scrape`, `warning` (the client never emits `error`)
 
 Peers emitted in `peer` events have `id`, `connected`, `destroyed`, `signal()`, `send(string | Uint8Array)`, `destroy()`, and the events `signal`, `connect`, `data` (`Uint8Array`), `close`, `error`, `end`.
 
-The full type surface is in [docs/api.md](docs/api.md).
+The client and peer API is spelled out in [docs/api.md](docs/api.md); the complete export list is in `src/index.ts`.
 
 ## Documentation
 
-- [API reference](docs/api.md): the full type surface of the client and its peers
+- [API reference](docs/api.md): the client and peer API as TypeScript declarations
 - [Behavior notes](docs/behavior.md): socket pooling, announce timers, WebRTC rules
 - [Migration](docs/migration.md): differences from the JavaScript original
 - [Development](docs/development.md): build, tests, browser interop check
