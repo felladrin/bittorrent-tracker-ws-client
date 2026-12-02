@@ -1,6 +1,6 @@
 # Migration from the JavaScript original
 
-This package replaces [bittorrent-tracker-websocket-client](https://github.com/felladrin/bittorrent-tracker-websocket-client). The wire protocol is unchanged, so trackers and peers do not care which client you use.
+This package replaces [bittorrent-tracker-websocket-client](https://github.com/felladrin/bittorrent-tracker-websocket-client) (v12.0.2), itself distilled from [bittorrent-tracker](https://github.com/webtorrent/bittorrent-tracker). The wire protocol is unchanged, so trackers and peers do not care which client you use.
 
 The old runtime dependencies are gone:
 

@@ -55,7 +55,6 @@ client.on('scrape', (data) => console.log(data.infoHash, data.complete))
 ## Documentation
 
 - [API reference](docs/api.md): the client and peer API as TypeScript declarations
-- [Behavior notes](docs/behavior.md): socket pooling, announce timers, WebRTC rules
+- [Behavior notes](docs/behavior.md): socket pooling, announce timers, WebRTC rules, wire protocol
 - [Migration](docs/migration.md): differences from the JavaScript original
 - [Development](docs/development.md): build, tests, browser interop check
-- [Specification](docs/spec.md): the design record: constraints, wire protocol, architecture
