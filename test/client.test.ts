@@ -121,6 +121,30 @@ test('update event, trackerid echo, interval-driven announce', async (t) => {
   assert.equal(echoed.event, undefined)
 })
 
+/** The tracker id must survive a socket loss: the re-announce on the fresh
+ * socket still echoes it, as the original did across reconnects. */
+test('trackerid survives a transport loss and is echoed after reconnect', async (t) => {
+  const { tracker, client } = await setup(t, { webrtc: false })
+  client.start()
+  const first = await firstConnection(tracker)
+  await first.nextMessage((m) => m.action === 'announce')
+  first.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      complete: 1,
+      incomplete: 0,
+      interval: 3600,
+      'tracker id': 'tid-1',
+    }),
+  )
+  await onceUpdate(client) // the tracker id is stored by the time the update lands
+  first.close()
+  const second = await firstConnection(tracker, 2)
+  const reannounce = await second.nextMessage((m) => m.action === 'announce')
+  assert.equal(reannounce.trackerid, 'tid-1')
+})
+
 test('failure reason warns and short-circuits the response', async (t) => {
   const { tracker, client } = await setup(t)
   client.start()
