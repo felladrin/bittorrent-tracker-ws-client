@@ -1,4 +1,4 @@
-# SPEC: bittorrent-tracker-ws-client
+# Specification: bittorrent-tracker-ws-client
 
 A from-scratch TypeScript replacement for `felladrin/bittorrent-tracker-websocket-client`
 (v12.0.2), which itself is code distilled from `bittorrent-tracker` (MIT, Feross
@@ -8,6 +8,11 @@ Spec v2: revised after planning reviews by Claude and OpenCode (model
 `iceman-free`); every finding below was verified against the original
 `index.js`, simple-peer 9.11.1, and the real consumer `felladrin/LinkedTimer`
 (`src/webview/scripts/constants/room.ts`).
+
+The user-facing API reference lives in [api.md](api.md), the full list of
+deliberate changes vs the original in [migration.md](migration.md), and the
+test inventory in [development.md](development.md). This document is the
+design record: constraints, wire protocol, architecture and packaging.
 
 ## Hard constraints
 
@@ -27,122 +32,6 @@ Spec v2: revised after planning reviews by Claude and OpenCode (model
    connect and `LinkedTimer` works with a documented migration.
 5. Dev dependencies: `typescript` and `@types/node` (types only, not shipped).
    Tests run on `node --test` with native type stripping: no test framework.
-
-## Public API
-
-```ts
-export default class Client {
-  constructor(opts: ClientOptions)
-  readonly peerId: string      // 40 hex chars
-  readonly infoHash: string    // 40 hex chars
-  readonly destroyed: boolean
-
-  start(opts?: AnnounceOptions): void
-  stop(opts?: AnnounceOptions): void
-  complete(opts?: AnnounceOptions): void
-  update(opts?: AnnounceOptions): void
-  scrape(opts?: ScrapeOptions): void
-  setInterval(intervalMs?: number | null): void
-  destroy(): Promise<void>
-}
-
-export interface ClientOptions {
-  infoHash: string | Uint8Array   // 40-char hex or 20 raw bytes
-  peerId: string | Uint8Array     // 40-char hex or 20 raw bytes
-  announce: string | string[]     // ws:// or wss:// URLs
-  getAnnounceOpts?: () => AnnounceOptions
-  rtcConfig?: RTCConfiguration    // shallow-merged over the default (see Peer)
-  wrtc?: RtcBundle | (() => RtcBundle)  // { RTCPeerConnection }, injectable for Node
-  webrtc?: false                  // never send offers, even when an RTCPeerConnection is available
-  timings?: TransportTimings      // reconnect/grace ms; first acquirer of a URL wins
-}
-
-// Client events (typed emitter):
-//   'peer'    (peer: Peer)       new WebRTC peer, ready to signal
-//   'update'  (data: UpdateData) announce produced peer stats
-//   'scrape'  (data: ScrapeData) one scrape result per info hash
-//   'warning' (err: Error)       non-fatal (failure reason, bad JSON, ...)
-// The original never emitted 'error' on Client; neither do we.
-
-export interface Peer {
-  id: string | undefined                // remote peer id, hex; set by the tracker
-  connected: boolean                    // reset by destroy()
-  readonly destroyed: boolean
-  signal(data: { type: string; sdp: string } | string): void
-  send(data: string | Uint8Array): void
-  destroy(): void
-}
-// Peer events: 'signal' ({ type, sdp }), 'connect', 'data' (Uint8Array),
-// 'close', 'error', 'end'.
-
-// Emitter surface (Client and Peer): on, once, off, emit, removeAllListeners,
-// listenerCount, plus Node-compatible aliases addListener/removeListener
-// (LinkedTimer calls peer.removeListener).
-```
-
-### Deliberate changes vs the original (migration notes)
-
-- `destroy(cb)` becomes `destroy(): Promise<void>`. Resolution contract:
-  already-destroyed resolves immediately and repeat calls return the same
-  promise; never rejects; resolves once each pooled socket this client held is
-  detached (after its grace period), without waiting for the close handshake
-  (a native `close` event can hang).
-- `port` option dropped: the original required it outside browsers, stored it,
-  and never sent it.
-- Vestigial options `userAgent`, `proxyOpts` dropped (unused by the original).
-- The static-style `Client._scrape` helper is dropped; instance `scrape()`
-  covers the use case.
-- `Client.destroy()` works: the original always threw (`this._trackers.foreach`
-  typo at `index.js:470`).
-- Unknown tracker `action` in a response emits a `warning` and the message is
-  ignored; the original tore the tracker down and reconnected (`index.js:192`).
-  Tearing down a shared socket over one malformed message is worse under
-  pooling.
-- `webrtc: false` never sends offers, even where an `RTCPeerConnection` is
-  available (offerless mode: announces carry no offers, incoming offers are
-  dropped). When one is unavailable and the flag is absent, the constructor
-  throws instead. The original crashed inside simple-peer. An offerless
-  client that never answers incoming offers is a bad swarm citizen, hence
-  opt-in. `scrape()` works in offerless mode.
-- `peer` data events deliver `Uint8Array` (simple-peer delivered `Buffer`).
-  `LinkedTimer` must decode: `JSON.parse(new TextDecoder().decode(data))`.
-- `stop()` keeps the periodic announce timer running, exactly like the
-  original (`index.js:405-409`); call `destroy()` to end announces.
-- Announce params pass through caller options verbatim; `left` is not
-  defaulted (trackers read `left: 0` as "seeder").
-- `infoHash`/`peerId` are validated strictly: 40 hex chars or exactly 20
-  bytes, else the constructor throws; hex input is lowercased for storage.
-  The original accepted any string and used it as-is.
-- Announce URLs must be `ws://`/`wss://` strings; anything else throws a
-  `TypeError` from the constructor before any tracker acquires a socket.
-  The original accepted `Buffer` URLs and let the WebSocket constructor fail
-  later, mid-construction.
-- `scrape()` validates and encodes its `infoHash` hex synchronously, so bad
-  hex throws to the caller instead of surfacing from the connect-time queue.
-- When some offer peers fail before signaling, the announce goes out with the
-  offers that did signal (partial). The original would never send it.
-- A listener that throws during message dispatch surfaces as a `warning` on
-  that client; the shared socket and the other consumers are unaffected. A
-  `peer` listener that throws destroys that peer first, so no open
-  RTCPeerConnection is left untracked.
-- `numwant` is floored and clamped to `>= 0` on started and periodic
-  announces (non-finite values fall back to the default); `stopped` and
-  `completed` pass the caller's value through, as in the original.
-- A socket `error` only warns; the lost transition and reconnect happen on
-  the following `close` (which spec-compliant WebSockets always fire), so
-  one failure produces one reconnect instead of the original's two racing
-  ones (`index.js:273-278`).
-- The caller's announce options object is never mutated; the original wrote
-  `numwant`/`uploaded`/`event` onto it and deleted `event` afterwards.
-- An answer without `offer_id` is ignored; the original crashed
-  (`bin2hex(undefined)` inside the socket handler, `index.js:241`).
-- A peer `error` event with no listener is dropped; simple-peer extends
-  `EventEmitter`, where an unhandled `error` throws.
-- ICE completion waits on `iceGatheringState === 'complete'` with the 5 s
-  cap starting at `setLocalDescription`; simple-peer also completes on the
-  null end-of-candidates candidate and starts its cap at the first
-  candidate. Ours can never hang and is never earlier; on a platform that
-  never reports gathering complete the signal is delayed to the cap.
 
 ## Wire protocol (webtorrent WS tracker)
 
@@ -305,32 +194,6 @@ Matches what simple-peer 9.11.1 does with `trickle: false` and no
 - `wrtc` may be an object or a factory function (original `index.js:376`);
   typed structurally (`RtcApi`), not `object`.
 
-## Testing (zero-dependency)
-
-- `node --test` with native type stripping; `node:assert/strict`.
-- A test-only WebSocket server (`node:http` upgrade + RFC 6455 framing with
-  `node:crypto`) stands in for a tracker: asserts exact request JSON, drives
-  scripted responses (announce/update/offer/answer/scrape/failure), can drop
-  connections to exercise reconnect.
-- Unit tests: binary conversions, typed emitter, protocol encode/decode.
-- Integration tests against the fake tracker: start/stop/complete/update
-  flows, queue-while-connecting and drop-while-backoff, interval handling,
-  trackerid echo, scrape fan-out and empty-scrape warning, reconnect +
-  backoff (short injected timings), re-announce without `event` after
-  reconnect, socket-error warning with a single reconnect on the following
-  close, pooling refcount (destroy one of many; join while connecting; join
-  during backoff), raw-byte ids, missing-`complete` responses ignored,
-  destroy grace, unknown-action warning, self/non-matching filtering.
-- WebRTC paths tested with a scripted fake `wrtc` (offer/answer exchange,
-  ICE-complete cap, channel config defaults, failure -> warning, partial
-  offer failure -> announce with the offers that signaled) and with a fake
-  global `RTCPeerConnection` (browser path, `webrtc: false` override).
-- One live smoke test against `wss://tracker.webtorrent.dev` (skipped when
-  the network is down or the tracker stays silent for 20 s).
-- `examples/browser.html`: manual two-tab interop check against real
-  browsers (and optionally a real simple-peer page), since a fake `wrtc`
-  cannot prove real WebRTC interop.
-
 ## Packaging
 
 - Repo/package name: `bittorrent-tracker-ws-client` (the original repo name is
@@ -340,6 +203,7 @@ Matches what simple-peer 9.11.1 does with `trickle: false` and no
 - MIT license file with attribution to Feross Aboukhadijeh and WebTorrent, LLC
   (protocol/code lineage) and Victor Nogueira.
 - README: short (what it is, features, install, usage, API, license); the rest
-  lives in `docs/` (behavior notes, migration from the JS original,
-  development). SPEC.md stays the full design reference.
+  lives in `docs/`: `api.md` (type reference), `behavior.md` (runtime
+  behavior), `migration.md` (full change list vs the original),
+  `development.md` (build and tests), and `spec.md` (this design record).
 - CI: GitHub Actions running `tsc --noEmit`, build, `node --test`.

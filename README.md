@@ -63,12 +63,15 @@ client.on('scrape', (data) => console.log(data.infoHash, data.complete))
 
 Peers emitted in `peer` events have `id`, `connected`, `destroyed`, `signal()`, `send(string | Uint8Array)`, `destroy()`, and the events `signal`, `connect`, `data` (`Uint8Array`), `close`, `error`, `end`.
 
+The full type surface is in [docs/api.md](docs/api.md).
+
 ## Documentation
 
+- [API reference](docs/api.md): the full type surface of the client and its peers
 - [Behavior notes](docs/behavior.md): socket pooling, announce timers, WebRTC rules
 - [Migration](docs/migration.md): differences from the JavaScript original
 - [Development](docs/development.md): build, tests, browser interop check
-- [SPEC.md](docs/SPEC.md): the full design and protocol reference
+- [Specification](docs/spec.md): the design record: constraints, wire protocol, architecture
 
 ## License
 
