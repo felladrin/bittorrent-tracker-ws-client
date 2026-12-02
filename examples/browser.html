@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>bittorrent-tracker-ws-client interop check</title>
+    <style>
+      body { font: 14px/1.5 system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+      fieldset { border: 1px solid #ccc; margin-bottom: 1rem; }
+      #log { background: #111; color: #0f0; font: 12px/1.4 monospace; padding: .5rem; height: 16rem; overflow-y: auto; white-space: pre-wrap; }
+      input, button { font: inherit; }
+    </style>
+  </head>
+  <body>
+    <h1>WebRTC tracker interop check</h1>
+    <p>Open this page in two browser tabs with the same room id. The tabs should find each other through the tracker and exchange messages. To check interop with webtorrent, use a room whose id matches a running webtorrent swarm.</p>
+
+    <fieldset>
+      <legend>Room</legend>
+      <input id="room" value="demo-room" size="24" />
+      <button id="join">Join</button>
+      <button id="leave" disabled>Leave</button>
+      <span id="status">not connected</span>
+    </fieldset>
+
+    <fieldset>
+      <legend>Peers: <span id="peers">none</span></legend>
+      <input id="msg" placeholder="message" size="40" />
+      <button id="send" disabled>Broadcast</button>
+    </fieldset>
+
+    <div id="log"></div>
+
+    <script type="module">
+      import Client from '../dist/index.js'
+
+      const trackers = [
+        'wss://tracker.webtorrent.dev',
+        'wss://tracker.openwebtorrent.com',
+      ]
+
+      const $ = (id) => document.getElementById(id)
+      const log = (line) => {
+        $('log').textContent += line + '\n'
+        $('log').scrollTop = $('log').scrollHeight
+      }
+
+      async function sha1Hex(text) {
+        const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text))
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+      }
+
+      const randomHex = (bytes) =>
+        [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+      let client = null
+      const peers = new Map()
+
+      $('join').onclick = async () => {
+        const infoHash = await sha1Hex('interop-' + $('room').value)
+        client = new Client({
+          infoHash,
+          peerId: randomHex(20),
+          announce: trackers,
+        })
+        client.on('warning', (err) => log('warning: ' + err.message))
+        client.on('update', (data) => log(`update: ${data.complete} seeders, ${data.incomplete} leechers`))
+        client.on('peer', (peer) => {
+          log('peer: ' + peer.id)
+          peers.set(peer.id, peer)
+          $('peers').textContent = [...peers.keys()].join(', ')
+          peer.on('connect', () => log('connected to ' + peer.id))
+          peer.on('data', (chunk) => log(peer.id + ': ' + new TextDecoder().decode(chunk)))
+          peer.on('close', () => {
+            peers.delete(peer.id)
+            $('peers').textContent = [...peers.keys()].join(', ') || 'none'
+          })
+        })
+        client.start()
+        $('status').textContent = 'joining'
+        $('leave').disabled = false
+        $('send').disabled = false
+      }
+
+      $('leave').onclick = async () => {
+        if (client === null) return
+        client.stop()
+        await client.destroy()
+        peers.clear()
+        $('peers').textContent = 'none'
+        $('status').textContent = 'not connected'
+        $('leave').disabled = true
+        $('send').disabled = true
+        client = null
+      }
+
+      $('send').onclick = () => {
+        const text = $('msg').value
+        if (text === '') return
+        for (const peer of peers.values()) {
+          if (peer.connected) peer.send(text)
+        }
+        log('me: ' + text)
+        $('msg').value = ''
+      }
+    </script>
+  </body>
+</html>
