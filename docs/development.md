@@ -9,4 +9,4 @@ Tests run on `node --test` with native TypeScript execution, no test framework. 
 
 For a real-browser interop check, serve `examples/browser.html` over `https:` or `localhost` and open it in two tabs.
 
-The full design, protocol decisions and deliberate changes vs the original live in [SPEC.md](../SPEC.md).
+The full design, protocol decisions and deliberate changes vs the original live in [SPEC.md](SPEC.md).
