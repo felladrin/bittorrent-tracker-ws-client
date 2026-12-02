@@ -579,6 +579,104 @@ test('scrape validates hex synchronously before queueing', async (t) => {
   assert.throws(() => client.scrape({ infoHash: 'zz' }), TypeError)
 })
 
+test('scrape without infoHash defaults to the client hash', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.scrape()
+  const conn = await firstConnection(tracker)
+  const request = await conn.nextMessage((m) => m.action === 'scrape')
+  assert.equal(request.info_hash, hexToBin(INFO_HASH))
+})
+
+test('answers with unknown or missing offer_id are ignored', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.offers !== undefined)
+  let peers = 0
+  let warnings = 0
+  client.on('peer', () => {
+    peers += 1
+  })
+  client.on('warning', () => {
+    warnings += 1
+  })
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      peer_id: hexToBin(FOREIGN_ID),
+      answer: { type: 'answer', sdp: 'v=0 fake answer' },
+      offer_id: hexToBin('ee'.repeat(20)),
+    }),
+  )
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      peer_id: hexToBin(FOREIGN_ID),
+      answer: { type: 'answer', sdp: 'v=0 fake answer' },
+    }),
+  )
+  await delay(50)
+  assert.equal(peers, 0)
+  assert.equal(warnings, 0)
+})
+
+test('offerless mode drops incoming offers', async (t) => {
+  const tracker = await startFakeTracker()
+  const client = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    webrtc: false,
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await client.destroy()
+    await tracker.close()
+  })
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.action === 'announce')
+  let peers = 0
+  client.on('peer', () => {
+    peers += 1
+  })
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      peer_id: hexToBin(FOREIGN_ID),
+      offer: { type: 'offer', sdp: 'v=0 fake offer' },
+      offer_id: hexToBin('ff'.repeat(20)),
+    }),
+  )
+  await delay(50)
+  assert.equal(peers, 0)
+})
+
+test('stop announces but keeps the periodic timer running', async (t) => {
+  const { tracker, client } = await setup(t)
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.event === 'started')
+  conn.sendText(
+    JSON.stringify({
+      action: 'announce',
+      info_hash: hexToBin(INFO_HASH),
+      complete: 1,
+      interval: 0.05,
+    }),
+  )
+  await onceUpdate(client)
+  client.stop()
+  await conn.nextMessage((m) => m.event === 'stopped')
+  const periodic = await conn.nextMessage(
+    (m) => m.action === 'announce' && m.event === undefined,
+  )
+  assert.equal(periodic.numwant, 5)
+})
+
 test('destroy waits out the grace period when no response arrived', async (t) => {
   const { tracker, client } = await setup(t) // destroyGraceMs: 20
   client.start()
@@ -817,14 +915,49 @@ test('numwant NaN falls back to the default instead of stalling', async (t) => {
 
 test('the caller announce options object is never mutated', async (t) => {
   const { tracker, client } = await setup(t)
-  const opts = { uploaded: 7, downloaded: 3, numwant: 1 }
+  // Frozen: a mutating implementation throws in strict mode instead of
+  // passing silently.
+  const opts = Object.freeze({ uploaded: 7, downloaded: 3, numwant: 1 })
   client.start(opts)
   const conn = await firstConnection(tracker)
   const message = await conn.nextMessage((m) => m.action === 'announce')
   assert.equal(message.uploaded, 7)
   assert.equal(message.event, 'started')
+  // Assert right after start: the original wrote event='started' onto the
+  // object here, and update() deleted it again, so only this position tells
+  // the two implementations apart.
+  assert.deepEqual(opts, { uploaded: 7, downloaded: 3, numwant: 1 })
   client.update(opts)
   assert.deepEqual(opts, { uploaded: 7, downloaded: 3, numwant: 1 })
+})
+
+test('setInterval(0) disables the timer and null restores the 30 s default', async (t) => {
+  const tracker = await startFakeTracker()
+  const client = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    webrtc: false,
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await client.destroy()
+    await tracker.close()
+  })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  client.start()
+  const conn = await firstConnection(tracker)
+  await conn.nextMessage((m) => m.event === 'started')
+  client.setInterval(0)
+  t.mock.timers.tick(60_000)
+  await delay(30)
+  const count = conn.messages.length
+  client.setInterval(null as unknown as undefined)
+  t.mock.timers.tick(29_999)
+  await delay(30)
+  assert.equal(conn.messages.length, count, 'nothing fires before 30 s')
+  t.mock.timers.tick(1)
+  await conn.nextMessage((m) => m.action === 'announce' && m.event === undefined)
 })
 
 test('a consumer releasing inside its own onLost leaves no zombie reconnect', async (t) => {
