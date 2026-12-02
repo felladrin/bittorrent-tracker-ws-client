@@ -8,7 +8,7 @@ Talks to any webtorrent-compatible WebSocket tracker and connects with webtorren
 
 ## Features
 
-- Zero runtime dependencies, works in browsers and Node.js >= 22.18
+- Zero runtime dependencies, works in browsers and Node.js
 - Fully typed client, peers, events and announce options
 - One pooled WebSocket per tracker URL, shared across clients, with reconnect and exponential backoff
 - WebRTC data-channel peers over the platform `RTCPeerConnection`, or an injectable `wrtc` bundle
