@@ -182,19 +182,31 @@ test('scrape encodes hashes, fans out, and warns when empty', async (t) => {
   const conn = await firstConnection(tracker)
   const request = await conn.nextMessage((m) => m.action === 'scrape')
   assert.deepEqual(request.info_hash, [hexToBin(INFO_HASH), hexToBin(OTHER_HASH)])
-  const scrapePromise = new Promise<ScrapeData>((resolve) =>
-    client.once('scrape', resolve),
-  )
+  const scrapePromise = new Promise<[ScrapeData, ScrapeData]>((resolve) => {
+    client.once('scrape', (first) => {
+      client.once('scrape', (second) => resolve([first, second]))
+    })
+  })
   conn.sendText(
     JSON.stringify({
       action: 'scrape',
-      files: { [hexToBin(INFO_HASH)]: { complete: 1, incomplete: 2 } },
+      files: {
+        [hexToBin(INFO_HASH)]: { complete: 1, incomplete: 2 },
+        [hexToBin(OTHER_HASH)]: { complete: 10, incomplete: 20 },
+      },
     }),
   )
-  const scrape = await scrapePromise
-  assert.equal(scrape.infoHash, INFO_HASH)
-  assert.equal(scrape.complete, 1)
-  assert.equal(scrape.incomplete, 2)
+  const [first, second] = await scrapePromise
+  assert.deepEqual(
+    [first.infoHash, second.infoHash].sort(),
+    [INFO_HASH, OTHER_HASH].sort(),
+    'one scrape event per file entry',
+  )
+  const byHash = new Map([first, second].map((d) => [d.infoHash, d]))
+  assert.equal(byHash.get(INFO_HASH)?.complete, 1)
+  assert.equal(byHash.get(INFO_HASH)?.incomplete, 2)
+  assert.equal(byHash.get(OTHER_HASH)?.complete, 10)
+  assert.equal(byHash.get(OTHER_HASH)?.incomplete, 20)
   const warningPromise = onceWarning(client)
   conn.sendText(JSON.stringify({ action: 'scrape', files: {} }))
   assert.equal((await warningPromise).message, 'invalid scrape response')
@@ -728,7 +740,9 @@ test('numwant is floored, clamped to >= 0, and null falls back to the default', 
   const conn = await firstConnection(tracker)
   await conn.nextMessage((m) => m.event === 'started')
   client.update({ numwant: -1 })
-  assert.equal((await conn.nextMessage((m) => m.numwant === 0)).numwant, 0)
+  const floored = await conn.nextMessage((m) => m.numwant === 0)
+  assert.equal(floored.numwant, 0)
+  assert.equal(floored.event, undefined, 'update() announces carry no event')
   client.update({ numwant: 1.9 })
   assert.equal((await conn.nextMessage((m) => m.numwant === 1)).numwant, 1)
   const seen = conn.messages.length
@@ -779,6 +793,56 @@ test('wrtc accepts a factory returning the bundle', async (t) => {
   const conn = await firstConnection(tracker)
   const message = await conn.nextMessage((m) => m.offers !== undefined)
   assert.equal((message.offers as unknown[]).length, 5)
+})
+
+function stubGlobalRtc(t: { after: (fn: () => unknown) => void }): void {
+  const bag = globalThis as Record<string, unknown>
+  const hadGlobal = 'RTCPeerConnection' in bag
+  const previous = bag.RTCPeerConnection
+  bag.RTCPeerConnection = FakeRtc
+  t.after(() => {
+    if (hadGlobal) bag.RTCPeerConnection = previous
+    else delete bag.RTCPeerConnection
+  })
+}
+
+test('the global RTCPeerConnection is used when no wrtc is passed', async (t) => {
+  const tracker = await startFakeTracker()
+  stubGlobalRtc(t)
+  const client = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await client.destroy()
+    await tracker.close()
+  })
+  client.start()
+  const conn = await firstConnection(tracker)
+  const message = await conn.nextMessage((m) => m.offers !== undefined)
+  assert.equal((message.offers as unknown[]).length, 5)
+})
+
+test('webrtc: false suppresses offers even with a global RTCPeerConnection', async (t) => {
+  const tracker = await startFakeTracker()
+  stubGlobalRtc(t)
+  const client = new Client({
+    infoHash: INFO_HASH,
+    peerId: PEER_ID,
+    announce: tracker.url,
+    webrtc: false,
+    timings: FAST_TIMINGS,
+  })
+  t.after(async () => {
+    await client.destroy()
+    await tracker.close()
+  })
+  client.start()
+  const conn = await firstConnection(tracker)
+  const message = await conn.nextMessage((m) => m.action === 'announce')
+  assert.equal('offers' in message, false)
 })
 
 test('destroy waits out the grace period when no response arrived', async (t) => {

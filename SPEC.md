@@ -53,7 +53,7 @@ export interface ClientOptions {
   getAnnounceOpts?: () => AnnounceOptions
   rtcConfig?: RTCConfiguration    // shallow-merged over the default (see Peer)
   wrtc?: RtcBundle | (() => RtcBundle)  // { RTCPeerConnection }, injectable for Node
-  webrtc?: false                  // explicit opt-in to offerless announces
+  webrtc?: false                  // never send offers, even when an RTCPeerConnection is available
   timings?: TransportTimings      // reconnect/grace ms; first acquirer of a URL wins
 }
 
@@ -98,11 +98,12 @@ export interface Peer {
   ignored; the original tore the tracker down and reconnected (`index.js:192`).
   Tearing down a shared socket over one malformed message is worse under
   pooling.
-- Without WebRTC: the constructor throws unless `webrtc: false` is passed
-  (offerless mode: announces carry no offers, incoming offers are dropped).
-  The original crashed inside simple-peer instead. An offerless client that
-  never answers incoming offers is a bad swarm citizen, hence opt-in.
-  `scrape()` works in offerless mode.
+- `webrtc: false` never sends offers, even where an `RTCPeerConnection` is
+  available (offerless mode: announces carry no offers, incoming offers are
+  dropped). When one is unavailable and the flag is absent, the constructor
+  throws instead. The original crashed inside simple-peer. An offerless
+  client that never answers incoming offers is a bad swarm citizen, hence
+  opt-in. `scrape()` works in offerless mode.
 - `peer` data events deliver `Uint8Array` (simple-peer delivered `Buffer`).
   `LinkedTimer` must decode: `JSON.parse(new TextDecoder().decode(data))`.
 - `stop()` keeps the periodic announce timer running, exactly like the
@@ -317,9 +318,10 @@ Matches what simple-peer 9.11.1 does with `trickle: false` and no
   reconnect, pooling refcount (destroy one of many; join during backoff),
   destroy grace, unknown-action warning, self/non-matching filtering.
 - WebRTC paths tested with a scripted fake `wrtc` (offer/answer exchange,
-  ICE-complete cap, channel config defaults, failure -> warning).
+  ICE-complete cap, channel config defaults, failure -> warning) and with a
+  fake global `RTCPeerConnection` (browser path, `webrtc: false` override).
 - One live smoke test against `wss://tracker.webtorrent.dev` (skipped when
-  offline).
+  the network is down or the tracker stays silent for 20 s).
 - `examples/browser.html`: manual two-tab interop check against real
   browsers (and optionally a real simple-peer page), since a fake `wrtc`
   cannot prove real WebRTC interop.

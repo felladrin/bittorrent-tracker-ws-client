@@ -19,7 +19,7 @@ The package is not on npm. Install it from GitHub:
 npm install github:felladrin/bittorrent-tracker-ws-client
 ```
 
-Then build it once (`npm run build` inside the installed package, or use the sources directly with a TypeScript-aware bundler).
+npm runs the package's `prepare` script on git installs, so `dist` is built during installation and ready to import.
 
 ## Usage
 
@@ -41,11 +41,11 @@ client.on('peer', (peer) => {
 client.start()
 ```
 
-That example runs as-is in a browser. On Node the constructor throws without `webrtc: false` or a `wrtc` bundle, shown below.
+That example runs as-is in a browser. On Node the constructor throws without `webrtc: false` or a `wrtc` bundle.
 
 `infoHash` and `peerId` also accept 20-byte `Uint8Array` values.
 
-On Node there is no `RTCPeerConnection`, so pass `webrtc: false` to announce without WebRTC offers (useful for announce/scrape tooling), or inject a `wrtc` bundle:
+On Node there is no `RTCPeerConnection`, so pass `webrtc: false` to announce without WebRTC offers (useful for announce/scrape tooling), or inject a `wrtc` bundle. The offerless form:
 
 ```ts
 const client = new Client({ infoHash, peerId, announce, webrtc: false })
@@ -68,7 +68,7 @@ Peers emitted in `peer` events have `id`, `connected`, `destroyed`, `signal()`, 
 
 - One WebSocket per announce URL is shared by every client using it, with reconnect and exponential backoff (10 s to 1 h, plus jitter) handled once per URL.
 - The tracker's `interval` replaces the periodic announce timer after `start()`.
-- Without WebRTC the constructor throws, unless `webrtc: false` opts into offerless announces.
+- `webrtc: false` never sends offers, even in a browser. Without it, the constructor throws where no `RTCPeerConnection` exists.
 - Data-channel payloads are `Uint8Array` (the old simple-peer based version delivered `Buffer`).
 - The `port` option is gone. The old client required it outside browsers and never sent it.
 
@@ -91,7 +91,7 @@ npm ci
 npm run check   # typecheck + build + tests
 ```
 
-Tests run on `node --test` with native TypeScript execution, no test framework. They include a hand-rolled RFC 6455 tracker, a scripted WebRTC fake, and one live smoke test against `wss://tracker.webtorrent.dev` (skipped when offline).
+Tests run on `node --test` with native TypeScript execution, no test framework. They include a hand-rolled RFC 6455 tracker, a scripted WebRTC fake, and one live smoke test against `wss://tracker.webtorrent.dev` (skipped when the network is down or the tracker stays silent).
 
 For a real-browser interop check, serve `examples/browser.html` over `https:` or `localhost` and open it in two tabs.
 

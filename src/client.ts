@@ -34,9 +34,10 @@ export interface ClientOptions {
   rtcConfig?: RTCConfiguration | undefined
   /** Injectable RTCPeerConnection bundle (Node) or factory returning one. */
   wrtc?: RtcBundle | (() => RtcBundle) | undefined
-  /** Set to false to announce without WebRTC offers where RTCPeerConnection
-   * is unavailable; without it, construction fails instead of silently
-   * joining a swarm it can never connect into. */
+  /** Set to false to never send WebRTC offers, even where an
+   * RTCPeerConnection is available; otherwise, when one is unavailable,
+   * construction fails instead of silently joining a swarm it can never
+   * connect into. */
   webrtc?: false | undefined
   /** Reconnect/grace timings; the defaults suit production. When several
    * clients share one pooled socket, the first client to acquire the URL
@@ -73,6 +74,9 @@ function toIdHex(value: string | Uint8Array, name: string): string {
 }
 
 function resolveRtc(opts: ClientOptions): RtcApi | undefined {
+  // `webrtc: false` is authoritative: no offers, even where an
+  // RTCPeerConnection is available.
+  if (opts.webrtc === false) return undefined
   if (opts.wrtc !== undefined) {
     const bundle =
       typeof opts.wrtc === 'function' ? opts.wrtc() : opts.wrtc
@@ -90,12 +94,13 @@ function resolveRtc(opts: ClientOptions): RtcApi | undefined {
 
 function normalizeAnnounceUrls(announce: string | string[]): string[] {
   const list = typeof announce === 'string' ? [announce] : announce
-  // Validate before any tracker acquires a socket: a bad URL would throw
-  // from the WebSocket constructor mid-construction and leak the pooled
-  // sockets of the trackers already created. Parse with URL so malformed
-  // ws(s) URLs ('wss://bad host', 'ws://', 'ws://h:99999') are caught too,
-  // scheme casing ('WSS://') is accepted as WebSocket itself accepts it,
-  // and 'WSS://h' / 'wss://h/' dedupe onto one pooled socket.
+  // Validate before any tracker acquires a socket, so a bad URL throws
+  // before anything is created; the constructor's catch is the backstop
+  // for URLs that URL accepts but the WebSocket constructor rejects.
+  // Parse with URL so malformed ws(s) URLs ('wss://bad host', 'ws://',
+  // 'ws://h:99999') are caught too, scheme casing ('WSS://') is accepted
+  // as WebSocket itself accepts it, and 'WSS://h' / 'wss://h/' dedupe onto
+  // one pooled socket.
   const invalid: string[] = []
   const urls = new Set<string>()
   for (const url of list) {
