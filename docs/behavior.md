@@ -18,7 +18,7 @@ One WebSocket per announce URL is shared by every client using it. Reconnect and
 - A `wrtc` bundle (or a factory returning one) overrides the global `RTCPeerConnection`.
 - Data-channel payloads are `Uint8Array` (the old simple-peer based version delivered `Buffer`).
 - If some offer peers fail before signaling, the announce goes out with the offers that did signal, instead of hanging.
-- An unanswered outgoing offer is dropped after 50 s.
+- An unanswered outgoing offer is dropped after 50 s (configurable with `offerTimeoutMs`).
 
 ## Error handling
 

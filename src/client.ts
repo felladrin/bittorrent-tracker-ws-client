@@ -13,7 +13,12 @@ import type {
   ScrapeOptions,
   UpdateData,
 } from './protocol.ts'
-import { createTracker, type Tracker, type TrackerHooks } from './tracker.ts'
+import {
+  createTracker,
+  DEFAULT_OFFER_TIMEOUT_MS,
+  type Tracker,
+  type TrackerHooks,
+} from './tracker.ts'
 import { defaultTimings, type TransportTimings } from './transport.ts'
 
 const DEFAULT_ANNOUNCE_PEERS = 50
@@ -46,6 +51,9 @@ export interface ClientOptions {
    * clients share one pooled socket, the first client to acquire the URL
    * sets the timings for every consumer that joins it afterwards. */
   timings?: TransportTimings | undefined
+  /** Milliseconds to wait for the answer to an outgoing offer before that
+   * offer peer is dropped; defaults to 50 s. */
+  offerTimeoutMs?: number | undefined
 }
 
 /** A type alias (not an interface) so it satisfies the Emitter constraint
@@ -175,6 +183,7 @@ export default class Client extends Emitter<ClientEvents> {
         this.emit('warning', err)
       },
       defaultAnnounceOpts: () => this.#defaultAnnounceOpts(),
+      offerTimeoutMs: opts.offerTimeoutMs ?? DEFAULT_OFFER_TIMEOUT_MS,
     }
     const timings = opts.timings ?? defaultTimings
     const trackers: Tracker[] = []

@@ -538,6 +538,24 @@ test('stop and complete announces carry no offers', async (t) => {
   assert.equal('offers' in completed, false)
 })
 
+/** An outgoing offer whose answer never arrives is dropped after
+ * offerTimeoutMs: the offer peer is destroyed, which closes its pc. */
+test('an unanswered offer is dropped after offerTimeoutMs', async (t) => {
+  FakeRtc.instances.length = 0
+  const { tracker, client } = await setup(t, { offerTimeoutMs: 20 })
+  client.start({ numwant: 1 })
+  const conn = await firstConnection(tracker)
+  const announce = await conn.nextMessage(
+    (m) => Array.isArray(m.offers) && (m.offers as unknown[]).length === 1,
+  )
+  assert.ok(announce.offers)
+  const offerPc = FakeRtc.instances[0]
+  assert.ok(offerPc)
+  assert.notEqual(offerPc.connectionState, 'closed')
+  await delay(80) // well past the 20 ms offer timeout
+  assert.equal(offerPc.connectionState, 'closed')
+})
+
 test('getAnnounceOpts overrides caller announce options', async (t) => {
   const { tracker, client } = await setup(t, {
     getAnnounceOpts: () => ({ uploaded: 111, downloaded: 222, numwant: 2 }),
