@@ -35,7 +35,7 @@ export interface ClientOptions {
 //   'update'  (data: UpdateData) announce produced peer stats
 //   'scrape'  (data: ScrapeData) one scrape result per info hash
 //   'warning' (err: Error)       non-fatal (failure reason, bad JSON, ...)
-// The original never emitted 'error' on Client; neither do we.
+// The client never emits 'error'.
 
 export class Peer {
   id: string | undefined                // remote peer id, hex; set by the tracker
